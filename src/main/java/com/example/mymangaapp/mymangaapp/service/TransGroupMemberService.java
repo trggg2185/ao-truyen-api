@@ -13,6 +13,7 @@ import com.example.mymangaapp.mymangaapp.repository.RoleRepository;
 import com.example.mymangaapp.mymangaapp.repository.TransGroupRepository;
 import com.example.mymangaapp.mymangaapp.repository.UserRepository;
 import com.example.mymangaapp.mymangaapp.security.utils.SecurityUtils;
+import com.example.mymangaapp.mymangaapp.security.service.CustomUserDetailsService;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
@@ -30,21 +31,27 @@ public class TransGroupMemberService {
     TransGroupRepository transGroupRepository;
     UserRepository userRepository;
     RoleRepository roleRepository;
+    CustomUserDetailsService authUsers;
 
     @Transactional
     @PreAuthorize("@groupSec.isGroupLeader(#groupId)") // user hiện tại phải là leader nhóm này
     public void kickMember(String groupId, String memberId) {
 
         TransGroup transGroup = transGroupRepository
-                .findWithMembersById(groupId)
+                .findByIdForUpdate(groupId)
                 .orElseThrow(() -> new AppException(ResponseCode.TRANSGROUP_NOT_FOUND));
 
+        if (transGroup.getStatus() != TransGroupStatus.APPROVED
+                || !transGroup.getLeader().getId().equals(SecurityUtils.getCurrentUserId())) {
+            throw new AppException(ResponseCode.UNAUTHORIZED);
+        }
+
         User member = userRepository
-                .findWithRolesById(memberId)
+                .findByIdForUpdate(memberId)
                 .orElseThrow(() -> new AppException(ResponseCode.USER_NOT_FOUND));
 
         // check user bị kick phải là member nhóm này
-        if (!transGroupRepository.isMemberOfGroup(groupId, memberId)) {
+        if (member.getTransGroup() == null || !member.getTransGroup().getId().equals(groupId)) {
             throw new AppException(ResponseCode.UNAUTHORIZED);
         }
 
@@ -59,8 +66,7 @@ public class TransGroupMemberService {
 
         member.getRoles().remove(translatorRole);
 
-        transGroupRepository.save(transGroup);
-        userRepository.save(member);
+        authUsers.evict(memberId);
     }
 
     // Leader nhóm chuyển quyền leader cho 1 thành viên trong nhóm đó
@@ -69,10 +75,11 @@ public class TransGroupMemberService {
     public void transferLeadership(String groupId, TransferLeadershipRequest request) {
 
         TransGroup transGroup = transGroupRepository
-                .findWithDetailsById(groupId)
+                .findByIdForUpdate(groupId)
                 .orElseThrow(() -> new AppException(ResponseCode.TRANSGROUP_NOT_FOUND));
 
-        User oldLeader = transGroup.getLeader();
+        User oldLeader = userRepository.findByIdForUpdate(transGroup.getLeader().getId())
+                .orElseThrow(() -> new AppException(ResponseCode.USER_NOT_FOUND));
         boolean isLeader = oldLeader.getId().equals(SecurityUtils.getCurrentUserId());
         if (!isLeader && !SecurityUtils.isAdmin()) {
             throw new AppException(ResponseCode.UNAUTHORIZED);
@@ -83,7 +90,7 @@ public class TransGroupMemberService {
         }
 
         User newLeader = userRepository
-                .findWithGroupById(request.getNewLeaderId())
+                .findByIdForUpdate(request.getNewLeaderId())
                 .orElseThrow(() -> new AppException(ResponseCode.USER_NOT_FOUND));
         boolean isMember = newLeader.getTransGroup() != null &&
                 newLeader.getTransGroup().getId().equals(transGroup.getId());
@@ -93,8 +100,6 @@ public class TransGroupMemberService {
         if (!newLeader.getStatus().equals(UserStatus.ACTIVE)) {
             throw new AppException(ResponseCode.USER_BANNED);
         }
-
-        //.............................................................. not completed
 
         // chuyển old leader xuống làm member
         oldLeader.setTransGroup(transGroup);

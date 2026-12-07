@@ -11,20 +11,11 @@ public final class SlugUtils {
 
     private SlugUtils() {}
 
-    public static String generateSlug(String input) {
-        if (input == null || input.isBlank()) {
-            return "";
-        }
-
-        return SLUGIFY.slugify(input);
-    }
-
-    public static String generateSlug(String input, long number) {
-        if (input == null || input.isBlank()) {
-            return "";
-        }
-
-        return SLUGIFY.slugify(input) + "-" + number;
+    public static String generateSlug(String input, long number, int maxLength) {
+        String base = SLUGIFY.slugify(input);
+        String suffix = "-" + number;
+        if (base.isEmpty()) base = "untitled";
+        return base.substring(0, Math.min(base.length(), maxLength - suffix.length())) + suffix;
     }
 
 }

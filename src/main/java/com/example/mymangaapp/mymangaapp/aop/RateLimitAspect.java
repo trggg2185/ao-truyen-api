@@ -20,6 +20,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.context.request.RequestAttributes;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
+import org.springframework.web.servlet.HandlerMapping;
 
 import java.util.Collections;
 
@@ -54,7 +55,7 @@ public class RateLimitAspect {
         // http method
         String httpMethod = request.getMethod();
         // path
-        String path = request.getRequestURI();
+        String path = String.valueOf(request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE));
 
         String actionScope = httpMethod + ":" + path;
 

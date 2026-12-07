@@ -15,7 +15,7 @@ public class ChapterSecurity {
 
     MangaRepository mangaRepository;
 
-    public boolean canMofifyChapter(String mangaId) {
+    public boolean canModifyChapter(String mangaId) {
 
         // Nếu là admin có thể xoá chapter luôn
         if (SecurityUtils.isAdmin())

@@ -14,9 +14,7 @@ public interface UserIdentityRepository extends JpaRepository<UserIdentity, Stri
     @Query("SELECT i.user.id  FROM UserIdentity i WHERE i.provider = :provider AND i.providerUserId = :sub")
     Optional<String> findUserId(@Param("provider") AuthProvider provider, @Param("sub") String sub);
 
-    boolean existsByProviderAndProviderUserId(AuthProvider provider, String providerUserId);
 
-    boolean existsByUserIdAndProvider(String userId, AuthProvider provider);
 
     // Xoá tất cả danh tính người dùng bằng user id
     @Modifying

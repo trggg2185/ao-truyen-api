@@ -5,6 +5,7 @@ import com.example.mymangaapp.mymangaapp.dto.manga.request.MangaUpdateRequest;
 import com.example.mymangaapp.mymangaapp.dto.manga.response.*;
 import com.example.mymangaapp.mymangaapp.enums.LimitType;
 import com.example.mymangaapp.mymangaapp.dto.manga.request.MangaCreationRequest;
+import com.example.mymangaapp.mymangaapp.dto.manga.request.MangaFilterRequest;
 import com.example.mymangaapp.mymangaapp.dto.common.ApiResponse;
 import com.example.mymangaapp.mymangaapp.dto.common.PaginatedResponse;
 import com.example.mymangaapp.mymangaapp.enums.MangaStatus;
@@ -107,13 +108,11 @@ public class MangaController {
     @GetMapping("/mangas")
     @RateLimit(capacity = 60)
     public ApiResponse<PaginatedResponse<MangaResponse>> getMangas(
-            @RequestParam(defaultValue = "0") int page, // số trang
-            @RequestParam(defaultValue = "24") int size, // số bản ghi mỗi trang
-            @RequestParam(defaultValue = "createdAt") String sortBy // sxep theo field nào
+            @Valid @ModelAttribute MangaFilterRequest filter
     ) {
 
         return ApiResponse.<PaginatedResponse<MangaResponse>>builder()
-                .result(mangaService.getMangas(page, size, sortBy))
+                .result(mangaService.getMangas(filter))
                 .build();
     }
 

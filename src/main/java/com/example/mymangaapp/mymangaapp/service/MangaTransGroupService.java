@@ -15,6 +15,7 @@ import org.springframework.lang.NonNull;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Isolation;
 
 @Slf4j
 @Service
@@ -27,18 +28,17 @@ public class MangaTransGroupService {
 
     // Chỉ có thể tự mình rời dịch, ko được phép xoá nhóm khác khỏi dịch truyện
     // nhóm dịch này muốn rút, ko dịch truyện này nữa
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     @PreAuthorize("@groupSec.isGroupLeader(#groupId)") // chỉ leader mới có thể rời
     public void leave(@NonNull String mangaId, @NonNull String groupId) {
+
+        Manga manga = mangaRepository.findForUpdateById(mangaId)
+                .orElseThrow(() -> new AppException(ResponseCode.MANGA_NOT_FOUND));
 
         // check có đúng là manga do nhóm này dịch ko
         if (!mangaRepository.isMangaTranslatedByGroup(mangaId, groupId, TransGroupStatus.APPROVED)) {
             throw new AppException(ResponseCode.UNAUTHORIZED);
         }
-
-        Manga manga = mangaRepository
-                .findWithTransGroupsById(mangaId)
-                .orElseThrow(() -> new AppException(ResponseCode.MANGA_NOT_FOUND));
 
         // đếm số lượng nhóm dịch truyện này vẫn còn hoạt động (APPROVED)
         long numberApprovedGroups = manga.getTransGroups().stream()
@@ -56,7 +56,6 @@ public class MangaTransGroupService {
         // xoá nhóm đó khỏi dịch truyện này
         manga.getTransGroups().remove(transGroup);
 
-        mangaRepository.save(manga);
     }
 
 }

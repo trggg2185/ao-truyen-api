@@ -1,38 +1,63 @@
+redis.replicate_commands()
 
--- Cơ chế refresh token rotation, khi refresh trả lại cả 2 accesstoken và refresh token
--- Dùng lua script vì có tính nguyên tử, nếu ko cùng 1 token cả 2 đều pass qua mất
+local operation = ARGV[1]
+local tokenPrefix = ARGV[2] .. 'token:'
+local familyPrefix = ARGV[2] .. 'family:'
+local userPrefix = ARGV[2] .. 'user:'
 
-local data = redis.call('HMGET', KEYS[1], 'userId', 'familyId', 'usedAt')
-
---KEYS[1] là key mà backend truyền vào
---data[1] = userId     -- ví dụ "user-456"
---data[2] = familyId   -- ví dụ "family-xyz"
---data[3] = usedAt     -- ví dụ "1729500000" hoặc nil (usedAt là tg lúc token bị sử dụng)
-
-
-if not data[1] then return 'NONE' end
-
---redis.call('TIME') — lệnh Redis TIME trả về mảng [seconds, microseconds]
---Tại sao dùng TIME của Redis thay vì now() của Lua?
--- + Đồng bộ giữa các instance: Nếu app chạy nhiều pod/container, mỗi pod có đồng hồ riêng có thể lệch.
---      Redis là single source of truth cho thời gian → tất cả pod dùng chung timestamp.
--- + Tránh bị ảnh hưởng bởi clock skew giữa các server.
-local now = tonumber(redis.call('TIME')[1])
-
---Grace period để làm gì?
---Client có thể gửi cùng 1 refresh request 2 lần do: network timeout retry, user mở nhiều tab, mobile app retry.
---Nếu không có grace period → lần thứ 2 bị coi là tấn công → user bị logout oan.
---Grace period (thường 5-30 giây) cho phép request trùng trong thời gian ngắn → trả lại cùng response thay vì báo lỗi.
-
--- Nếu token được sử dụng rồi mà còn sử dụng lại thì xét đk dưới đây
-if data[3] then
-    -- nếu gtrị tg (now - usedAt) <= grace period time (trong thời gian ân hạn) thì cho phép gọi lại
-    if now - tonumber(data[3]) <= tonumber(ARGV[1]) then
-        return 'GRACE|' .. data[1] .. '|' .. data[2]
-    end
-    return 'REUSED|' .. data[1] .. '|' .. data[2] -- ngược lại có thể bị attack -> revoke family
+local function store(user, family, hash, ttl)
+    local tokenKey = tokenPrefix .. hash
+    local userKey = userPrefix .. user
+    redis.call('HSET', tokenKey, 'userId', user, 'familyId', family)
+    redis.call('PEXPIRE', tokenKey, ttl)
+    redis.call('SET', familyPrefix .. family, hash, 'PX', ttl)
+    redis.call('SADD', userKey, family)
+    redis.call('PEXPIRE', userKey, ttl)
 end
 
--- đánh dấu token đã dùng và trả kết quả ok
-redis.call('HSET',KEYS[1], 'usedAt', now)
-return 'OK|' .. data[1] .. '|' .. data[2]
+local function revoke(user, family)
+    local familyKey = familyPrefix .. family
+    local hash = redis.call('GET', familyKey)
+    if hash then redis.call('DEL', tokenPrefix .. hash, familyKey) end
+    redis.call('SREM', userPrefix .. user, family)
+end
+
+if operation == 'create' then
+    store(ARGV[3], ARGV[4], ARGV[5], ARGV[6])
+    return 'OK'
+end
+
+if operation == 'revoke-user' then
+    for _, family in ipairs(redis.call('SMEMBERS', KEYS[1])) do
+        revoke(ARGV[3], family)
+    end
+    return 'OK'
+end
+
+local token = redis.call('HMGET', KEYS[1], 'userId', 'familyId', 'usedAtMs', 'usedAt')
+if not token[1] or not token[2] then return 'NONE' end
+local user, family = token[1], token[2]
+
+if operation == 'revoke' then
+    revoke(user, family)
+    redis.call('DEL', KEYS[1])
+    return 'OK'
+end
+
+local currentHash = redis.call('GET', familyPrefix .. family)
+if not currentHash then return 'NONE' end
+local clock = redis.call('TIME')
+local now = tonumber(clock[1]) * 1000 + math.floor(tonumber(clock[2]) / 1000)
+local usedAt = tonumber(token[3]) or (token[4] and tonumber(token[4]) * 1000)
+
+if usedAt and currentHash ~= ARGV[3] then
+    if now - usedAt <= tonumber(ARGV[6]) then return 'GRACE|' .. user end
+    revoke(user, family)
+    redis.call('DEL', KEYS[1])
+    return 'NONE'
+end
+
+if currentHash ~= ARGV[3] then return 'NONE' end
+redis.call('HSET', KEYS[1], 'usedAtMs', now)
+store(user, family, ARGV[4], ARGV[5])
+return 'OK|' .. user

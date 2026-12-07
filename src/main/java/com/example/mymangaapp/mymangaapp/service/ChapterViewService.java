@@ -1,106 +1,90 @@
 package com.example.mymangaapp.mymangaapp.service;
 
-import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
-import lombok.experimental.FieldDefaults;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.data.redis.RedisSystemException;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Service;
 
-import java.time.Duration;
-import java.util.Collection;
-import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
+import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
-@FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
 @Slf4j
 public class ChapterViewService {
 
-    StringRedisTemplate redisTemplate;
+    private static final String PENDING_KEY = "mymangaapp:views:chapter";
+    private static final String PROCESSING_KEY = "mymangaapp:views:chapter:processing";
 
-    // Hash đang nhận view mới: field = chapterId, value = số view chờ flush
-    static String PENDING_KEY = "mymangaapp:views:chapter";
+    private static final RedisScript<Long> INCREMENT = RedisScript.of("""
+            if redis.call('SET', KEYS[1], '1', 'NX', 'EX', '1800') then
+                redis.call('HINCRBY', KEYS[2], ARGV[1], 1)
+                return 1
+            end
+            return 0
+            """, Long.class);
 
-    // Hash đã được "chốt" để flush (RENAME từ PENDING_KEY)
-    static String PROCESSING_KEY = "mymangaapp:views:chapter:processing";
-    static String LOCK_VIEW_KEY = "mymangaapp:views-lock:chapter";
+    private static final RedisScript<List> CLAIM = RedisScript.of("""
+            if redis.call('EXISTS', KEYS[2]) == 0 then
+                if redis.call('EXISTS', KEYS[1]) == 0 then return {} end
+                redis.call('RENAME', KEYS[1], KEYS[2])
+            end
+            redis.call('HSETNX', KEYS[2], '_batch', ARGV[1])
+            return redis.call('HGETALL', KEYS[2])
+            """, List.class);
 
-    // Khoá view của 1 người đọc trong 30 phút, sau đó đọc lại mới tính thêm
-    static Duration LOCK_VIEW_TIMEOUT = Duration.ofMinutes(30);
+    private static final RedisScript<Long> ACKNOWLEDGE = RedisScript.of("""
+            if redis.call('HGET', KEYS[1], '_batch') == ARGV[1] then
+                return redis.call('DEL', KEYS[1])
+            end
+            return 0
+            """, Long.class);
 
-    public void incrementView(String chapterId, String userId, String clientId) {
+    private final StringRedisTemplate redis;
 
+    public void incrementView(String chapterId, String userId, String clientIp) {
+        if (userId == null && (clientIp == null || clientIp.isBlank())) return;
+        String viewer = userId == null ? "ip:" + clientIp : "user:" + userId;
+        String lock = "mymangaapp:views-lock:chapter:" + chapterId + ":" + viewer;
         try {
-            doIncrement(chapterId, userId, clientId);
-        } catch (Exception e) {
-            // cô tình bắt exception rồi log, để ko làm ảnh hưởng đọc truyện của user
-            log.warn("Lỗi không tăng view được cho chapter {}: {}", chapterId, e.getMessage());
-        }
-
-    }
-
-    public void doIncrement(String chapterId, String userId, String clientId) {
-        // Đăng nhập thì chặn theo user, không thì chặn theo ip
-        String viewer;
-        if (userId != null) {
-            viewer = "user:" + userId;
-        } else if (clientId != null && !clientId.isBlank()) {
-            viewer = "ip:" + clientId;
-        } else {
-            log.warn("Không xác định được người đọc, bỏ qua tính view. chapter: {}", chapterId);
-            return;
-        }
-
-        String lockKey = LOCK_VIEW_KEY + ":" + chapterId + ":" + viewer;
-
-        // Key chưa tồn tại thì set và trả về true (lượt xem mới), tồn tại rồi thì false
-        Boolean isNewView = redisTemplate.opsForValue().setIfAbsent(lockKey, "1", LOCK_VIEW_TIMEOUT);
-
-        if (Boolean.TRUE.equals(isNewView)) {
-            redisTemplate.opsForHash().increment(PENDING_KEY, chapterId, 1);
-            log.debug("Tính thêm view cho chapter {}", chapterId);
-        } else {
-            log.debug("Không tính view vì đã tính trong {} phút: {}", LOCK_VIEW_TIMEOUT.toMinutes(), lockKey);
+            redis.execute(INCREMENT, List.of(lock, PENDING_KEY), chapterId);
+        } catch (RuntimeException e) {
+            log.warn("Could not buffer view for chapter {}", chapterId, e);
         }
     }
 
-    /**
-     * Chốt lô cần flush. Nếu lần trước còn dở (PROCESSING_KEY còn tồn tại) thì xử lý tiếp lô đó,
-     * vì renameIfAbsent từ chối ghi đè nên không bao giờ làm mất dữ liệu cũ.
-     */
-    public Map<String, Long> claimPendingViews() {
-        try {
-            redisTemplate.renameIfAbsent(PENDING_KEY, PROCESSING_KEY);   // RENAMENX: nguyên tử
-        } catch (RedisSystemException e) {
-            // "no such key": không có view nào đang chờ. Bình thường, bỏ qua.
-        }
+    public ViewBatch claimPendingViews() {
+        List<?> raw = redis.execute(CLAIM, List.of(PENDING_KEY, PROCESSING_KEY), UUID.randomUUID().toString());
+        if (raw == null || raw.isEmpty()) return null;
 
-        Map<Object, Object> raw = redisTemplate.opsForHash().entries(PROCESSING_KEY);
-        Map<String, Long> result = HashMap.newHashMap(raw.size());
-
-        raw.forEach((key, value) -> {
-            try {
-                result.put(key.toString(), Long.parseLong(value.toString()));
-            } catch (NumberFormatException e) {
-                // Một giá trị hỏng không được làm hỏng cả lượt flush
-                log.error("Bỏ qua view có giá trị không hợp lệ, chapter: {}, value: {}", key, value);
+        String id = null;
+        Map<String, Long> counts = new TreeMap<>();
+        for (int i = 0; i < raw.size(); i += 2) {
+            String field = raw.get(i).toString();
+            String value = raw.get(i + 1).toString();
+            if ("_batch".equals(field)) {
+                id = value;
+            } else {
+                try {
+                    counts.put(field, Long.parseLong(value));
+                } catch (NumberFormatException e) {
+                    log.warn("Invalid buffered views for chapter {}", field);
+                }
             }
-        });
-
-        return result;
-    }
-
-    // Xóa các chương đã flush xong khỏi lô đang xử lý. Hash rỗng thì Redis tự xóa key.
-    public void removeProcessed(Collection<String> chapterIds) {
-        if (chapterIds == null || chapterIds.isEmpty()) {
-            return;
         }
-
-        redisTemplate.opsForHash().delete(PROCESSING_KEY, chapterIds.toArray());
-        log.debug("Đã xóa {} chương khỏi lô processing", chapterIds.size());
+        return new ViewBatch(id, List.copyOf(counts.entrySet()));
     }
 
+    public boolean isCurrent(String id) {
+        return id.equals(redis.opsForHash().get(PROCESSING_KEY, "_batch"));
+    }
+
+    public void acknowledge(String id) {
+        redis.execute(ACKNOWLEDGE, List.of(PROCESSING_KEY), id);
+    }
+
+    public record ViewBatch(String id, List<Map.Entry<String, Long>> views) {}
 }

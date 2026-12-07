@@ -1,6 +1,7 @@
 package com.example.mymangaapp.mymangaapp.security.filter;
 
-import com.example.mymangaapp.mymangaapp.security.service.CustomUserDetails;
+import jakarta.servlet.ServletException;
+import java.io.IOException;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.lang.NonNull;
 
@@ -46,48 +47,25 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     @Override
     protected void doFilterInternal(@NonNull HttpServletRequest request, @NonNull HttpServletResponse response,
-            @NonNull FilterChain filterChain) {
+            @NonNull FilterChain filterChain) throws ServletException, IOException {
 
         try {
             String token = jwtUtils.parseToken(request);
-
-            // Check token ko null và có hợp lệ (chuẩn chữ ký, chưa hết hạn)
-            // Nếu là public endpoint thì sẽ ko có header authorization 
-            // nên token sẽ null và chạy qua luôn filter này, đền tầng authorization filter
-            // vì ko có gì trong context đáng nhẽ bị chặn nhưng nó là public endpoint 
-            // nên cứ thể qua tầng authorization filter
-            if (token != null && jwtUtils.verifyToken(token)) {
-
-                // Lấy username từ token
-                String userId = jwtUtils.extractUserId(token);
-
-                if (userId != null && SecurityContextHolder.getContext().getAuthentication() == null) {
-                    // Lấy thông tin UserDetails (bao gồm cả Authorities/Permissions) từ db
-                    CustomUserDetails customUserDetails = customUserDetailsService.loadUserById(userId);
-
-                    // Tạo đối tượng Authentication chuẩn của Spring Security
-                    UsernamePasswordAuthenticationToken authenticationToken = new UsernamePasswordAuthenticationToken(
-                            customUserDetails,
-                            null, // Credentials để null vì đã xác thực qua Token
-                            customUserDetails.getAuthorities() // Danh sách Role & Permission
-                    );
-
-                    // Đính kèm thêm thông tin phụ (IP, SessionId...) từ Request
-                    authenticationToken.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
-
-                    // Nap authentiaction vao context
-                    // request này chính thức đăng nhập thành công
-                    SecurityContextHolder.getContext().setAuthentication(authenticationToken);
+            if (token != null && SecurityContextHolder.getContext().getAuthentication() == null) {
+                var claims = jwtUtils.verifiedClaims(token);
+                if (claims != null) {
+                    var principal = customUserDetailsService.loadUserById(claims.getSubject());
+                    var authentication = new UsernamePasswordAuthenticationToken(
+                            principal, null, principal.getAuthorities());
+                    authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
+                    SecurityContextHolder.getContext().setAuthentication(authentication);
                 }
             }
-
-            // Cho phép request đi tiếp tới các filter khác để đi vào controller
-            filterChain.doFilter(request, response);
-
         } catch (Exception e) {
-            // Nếu có lỗi Token hết hạn, sai chữ ký... bắn lỗi cho @RestControllerAdvice hứng
             resolver.resolveException(request, response, null, e);
+            return;
         }
+        filterChain.doFilter(request, response);
 
     }
 

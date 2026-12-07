@@ -17,7 +17,7 @@ import com.example.mymangaapp.mymangaapp.exception.ResponseCode;
 import com.example.mymangaapp.mymangaapp.mapper.TransGroupMapper;
 import com.example.mymangaapp.mymangaapp.repository.*;
 import com.example.mymangaapp.mymangaapp.security.utils.SecurityUtils;
-import com.example.mymangaapp.mymangaapp.service.storage.ObjectStorage;
+import com.example.mymangaapp.mymangaapp.security.service.CustomUserDetailsService;
 import com.example.mymangaapp.mymangaapp.service.storage.StorageService;
 import com.example.mymangaapp.mymangaapp.utils.PaginationUtils;
 import com.example.mymangaapp.mymangaapp.utils.SlugUtils;
@@ -29,13 +29,12 @@ import lombok.experimental.FieldDefaults;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
-import org.springframework.data.domain.Sort;
 import org.springframework.lang.NonNull;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Isolation;
 
-import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
@@ -54,9 +53,9 @@ public class TransGroupService {
 
     TransGroupMapper transGroupMapper;
 
-    ObjectStorage objectStorage;
     StorageService storageService;
     SequenceCounterService sequenceCounterService;
+    CustomUserDetailsService authUsers;
 
     @Transactional
     public TransGroup createTransGroup(GroupCreationRequest groupCreationRequest) {
@@ -69,14 +68,15 @@ public class TransGroupService {
         if (!userRepository.hasRole(creator.getId(), RoleConstants.ADMIN)) {
             creator.getRoles().add(translatorRole);
         }
-        creator = userRepository.save(creator);
+        authUsers.evict(creator.getId());
 
+        long sequence = sequenceCounterService.next(SequenceCounterConstants.TRANSGROUP);
         TransGroup transGroup = TransGroup.builder()
                 .name(groupCreationRequest.getGroupName())
                 .description(groupCreationRequest.getDescription())
                 .leader(creator)
-                .slug(SlugUtils.generateSlug(groupCreationRequest.getGroupName()))
-                .sequenceNumber(sequenceCounterService.next(SequenceCounterConstants.TRANSGROUP))
+                .slug(groupSlug(groupCreationRequest.getGroupName(), sequence, null))
+                .sequenceNumber(sequence)
                 .build();
 
         return transGroupRepository.save(transGroup);
@@ -131,7 +131,7 @@ public class TransGroupService {
     ) {
 
         // sort giảm dần
-        Pageable pageable = PaginationUtils.createPageable(page, size, sortBy, Sort.Direction.DESC);
+        Pageable pageable = PaginationUtils.createPageable(page, size, sortBy, "createdAt", "updatedAt", "name");
 
         Page<TransGroupSummaryResponse> dtoPage = transGroupRepository
                 .findSummaries(TransGroupStatus.APPROVED, pageable);
@@ -155,6 +155,9 @@ public class TransGroupService {
                         .findWithDetailsBySlug(idOrSlug)
                         .orElseThrow(() -> new AppException(ResponseCode.TRANSGROUP_NOT_FOUND));
 
+        if (transGroup.getStatus() != TransGroupStatus.APPROVED) {
+            throw new AppException(ResponseCode.TRANSGROUP_NOT_FOUND);
+        }
         return transGroupMapper.toTransGroupResponse(transGroup);
     }
 
@@ -165,7 +168,7 @@ public class TransGroupService {
             TransGroupStatus status, int page,
             int size, @NonNull String sortBy
     ) {
-        Pageable pageable = PaginationUtils.createPageable(page, size, sortBy, Sort.Direction.DESC);
+        Pageable pageable = PaginationUtils.createPageable(page, size, sortBy, "createdAt", "updatedAt", "name");
 
         Page<TransGroupSummaryResponse> dtoPage = transGroupRepository
                 .findSummaries(status, pageable);
@@ -175,10 +178,10 @@ public class TransGroupService {
 
     // ------------------------ chức năng dành cho leader nhóm dịch hoặc admin ------------------------ //
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void softDeleteGroupById(@NonNull String id) {
         TransGroup transGroup = transGroupRepository
-                .findWithLeaderAndRolesById(id)
+                .findByIdForUpdate(id)
                 .orElseThrow(() -> new AppException(ResponseCode.TRANSGROUP_NOT_FOUND));
 
         if (transGroup.getStatus().equals(TransGroupStatus.DELETED)) {
@@ -192,13 +195,14 @@ public class TransGroupService {
             throw new AppException(ResponseCode.UNAUTHORIZED);
         }
 
-        transGroup.setStatus(TransGroupStatus.DELETED);
+        List<String> mangaIds = mangaRepository.findIdsByGroup(id);
+        if (!mangaIds.isEmpty()) mangaRepository.lockAllById(mangaIds);
 
         List<String> orphanMangaIds = mangaRepository
                 .findMangaIdsWhereGroupIsLastActive(id, TransGroupStatus.APPROVED);
 
         if (!orphanMangaIds.isEmpty()) {
-            if (isLeader) throw new AppException(ResponseCode.TRANSGROUP_IS_THE_LAST_GROUP_OF_MANGA);
+            if (!isAdmin) throw new AppException(ResponseCode.TRANSGROUP_IS_THE_LAST_GROUP_OF_MANGA);
 
             log.warn("Admin xoá nhóm {} làm {} truyện không còn nhóm nào dịch: {}",
                     id,
@@ -206,39 +210,47 @@ public class TransGroupService {
                     orphanMangaIds);
         }
 
+        transGroup.setStatus(TransGroupStatus.DELETED);
+        List<String> memberIds = userRepository.findMemberIds(id);
+        User leader = userRepository.findByIdForUpdate(transGroup.getLeader().getId())
+                .orElseThrow(() -> new AppException(ResponseCode.USER_NOT_FOUND));
         userRepository.removeTranslatorRoleFromMembers(id);
         userRepository.clearTransGroupFromMembers(id);
-        groupJoinRequestRepository.rejectPendingByGroupId(id);
+        groupJoinRequestRepository.deletePendingByGroupId(id);
 
-        transGroup.getLeader()
-                .getRoles().removeIf(role -> RoleConstants.TRANSLATOR.equals(role.getName()));
+        leader.getRoles().removeIf(role -> RoleConstants.TRANSLATOR.equals(role.getName()));
+        authUsers.evict(leader.getId());
+        memberIds.forEach(authUsers::evict);
     }
 
     @PreAuthorize("@groupSec.isGroupLeaderOrAdmin(#id)")
     @Transactional
     public TransGroupResponse updateGroupById(@NonNull String id, @NonNull TransGroupUpdateRequest request) {
         TransGroup transGroup = transGroupRepository
-                .findWithLeaderAndMembersByIdAndStatus(id, TransGroupStatus.APPROVED)
+                .findByIdForUpdate(id)
                 .orElseThrow(() -> new AppException(ResponseCode.TRANSGROUP_NOT_FOUND));
 
         if (!transGroup.getStatus().equals(TransGroupStatus.APPROVED)) {
             throw new AppException(ResponseCode.TRANSGROUP_ALREADY_DELETED);
         }
 
+        if (!SecurityUtils.isAdmin() && !transGroup.getLeader().getId().equals(SecurityUtils.getCurrentUserId())) {
+            throw new AppException(ResponseCode.UNAUTHORIZED);
+        }
+
+        if (request.getName() != null && !request.getName().equals(transGroup.getName())) {
+            transGroup.setSlug(groupSlug(request.getName(), transGroup.getSequenceNumber(), id));
+        }
         transGroupMapper.updateTransGroupFromRequest(transGroup, request);
 
         if (request.getAvatarFile() != null && !request.getAvatarFile().isEmpty()) {
-            if (transGroup.getAvatar() != null && !transGroup.getAvatar().isEmpty()) {
-                objectStorage.deleteFilesWithPrefix(StorageKeysUtils.groupAvatarPrefix(transGroup.getId()), Instant.MAX);
-            }
+            storageService.deleteReplacedAfterCommit(transGroup.getAvatar(), StorageKeysUtils.groupAvatarPrefix(id));
             String groupAvatarUrl = storageService.uploadGroupAvatar(transGroup.getId(), request.getAvatarFile());
             transGroup.setAvatar(groupAvatarUrl);
         }
 
         if (request.getCoverFile() != null && !request.getCoverFile().isEmpty()) {
-            if (transGroup.getCoverImageUrl() != null && !transGroup.getCoverImageUrl().isEmpty()) {
-                objectStorage.deleteFilesWithPrefix(StorageKeysUtils.groupCoverPrefix(transGroup.getId()), Instant.MAX);
-            }
+            storageService.deleteReplacedAfterCommit(transGroup.getCoverImageUrl(), StorageKeysUtils.groupCoverPrefix(id));
             String groupCoverUrl = storageService.uploadGroupCover(transGroup.getId(), request.getCoverFile());
             transGroup.setCoverImageUrl(groupCoverUrl);
         }
@@ -246,4 +258,12 @@ public class TransGroupService {
         return transGroupMapper.toTransGroupResponse(transGroupRepository.save(transGroup));
     }
 
+    private String groupSlug(String name, long sequence, String groupId) {
+        String slug = SlugUtils.generateSlug(name, sequence, 100);
+        if (!transGroupRepository.isSlugTaken(slug, groupId)) return slug;
+        // Historical slugs generated without a sequence can already end with this number.
+        String shortened = SlugUtils.generateSlug(name, sequence, 99);
+        int suffix = shortened.lastIndexOf('-');
+        return shortened.substring(0, suffix) + "-" + shortened.substring(suffix);
+    }
 }

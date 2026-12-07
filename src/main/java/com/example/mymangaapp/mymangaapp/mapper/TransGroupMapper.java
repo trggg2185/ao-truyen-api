@@ -21,6 +21,7 @@ public interface TransGroupMapper {
     @Mapping(target = "leader", ignore = true)
     @Mapping(target = "members", ignore = true)
     @Mapping(target = "slug", ignore = true)
+    @Mapping(target = "sequenceNumber", ignore = true)
     @Mapping(target = "status", ignore = true)
     @Mapping(target = "translatedMangas", ignore = true)
     @Mapping(target = "avatar", ignore = true)

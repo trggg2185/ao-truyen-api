@@ -21,7 +21,7 @@ import lombok.experimental.FieldDefaults;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.lang.NonNull;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 @RequiredArgsConstructor
@@ -39,6 +39,7 @@ public class AuthService {
     UserRepository userRepository;
 
     JwtUtils jwtUtils;
+    TransactionTemplate transactions;
 
     /*
     *
@@ -74,7 +75,6 @@ public class AuthService {
     * -> POST /auth/logout: thu hồi refresh token, đưa access token hiện tại vào blacklist, xóa cookie
     * */
 
-    @Transactional
     public AuthTokens login(AuthProvider provider, AuthRequest request) {
 
         // Đầu teên lấy provider từ registry rồi xác thực credential được gửi lên từ frontend
@@ -85,11 +85,10 @@ public class AuthService {
         // nếu là lần đâu tiên thì sẽ tạo người dùng, và thêm vào danh tính ng dùng
         String userId = socialAccountService.findOrCreateUserId(externalIdentity);
 
-        User user = userRepository.findForAuthById(userId)
-                .orElseThrow(() -> new AppException(ResponseCode.USER_NOT_FOUND));
-
-        // trả về cặp (accesstoken, refreshtoken) và tgian hết hạn của accesstoken
-        return tokenService.build(user, refreshTokenService.createSession(user.getId()));
+        return transactions.execute(status -> {
+            User user = requireActiveUser(userId);
+            return tokenService.build(user, refreshTokenService.createSession(userId));
+        });
     }
 
     // ---------------------------- chức năng public (cho khách) ----------------------------------//
@@ -103,7 +102,8 @@ public class AuthService {
     public IntrospectResponse introspect(@NonNull IntrospectRequest request) {
 
         // introspect sẽ trả về kết quả true hoặc false cho token
-        boolean valid = jwtUtils.verifyToken(request.getToken());
+        var claims = jwtUtils.verifiedClaims(request.getToken());
+        boolean valid = claims != null && userRepository.existsByIdAndStatus(claims.getSubject(), UserStatus.ACTIVE);
 
         return IntrospectResponse.builder()
                 .valid(valid)
@@ -117,34 +117,32 @@ public class AuthService {
         refreshTokenService.revoke(rawRefreshToken);
 
         if (accessToken != null) {
-            try {
-                String jwtId = jwtUtils.extractJwtId(accessToken);
-                long ttl = (jwtUtils.extractExpirationTime(accessToken).getTime() - System.currentTimeMillis()) / 1000;
-
-                if (ttl > 0) invalidatedTokenService.invalidateToken(jwtId, ttl);
-            } catch (Exception ignored) {
-
+            var claims = jwtUtils.signedClaims(accessToken);
+            if (claims != null) {
+                long remaining = claims.getExpirationTime().getTime() - System.currentTimeMillis();
+                if (remaining > 0) {
+                    invalidatedTokenService.invalidateToken(claims.getJWTID(), Math.ceilDiv(remaining, 1000));
+                }
             }
         }
 
     }
 
     // Refresh token mới
-    @Transactional(readOnly = true)
     public AuthTokens refresh(String rawRefreshToken) {
-
         RefreshTokenService.Rotation rotation = refreshTokenService.rotate(rawRefreshToken);
+        return transactions.execute(status ->
+                tokenService.build(requireActiveUser(rotation.userId()), rotation.newRefreshToken()));
+    }
 
-        User user = userRepository.findForAuthById(rotation.userId())
+    private User requireActiveUser(String userId) {
+        User user = userRepository.findByIdForUpdate(userId)
                 .orElseThrow(() -> new AppException(ResponseCode.UNAUTHENTICATED));
-
-        // Check nếu user bị banned thì revoke tất cả họ token, và throw
-        if (!user.getStatus().equals(UserStatus.ACTIVE)) {
-            refreshTokenService.revokeAllForUser(rotation.userId());
+        if (user.getStatus() != UserStatus.ACTIVE) {
+            refreshTokenService.revokeAllForUser(userId);
             throw new AppException(ResponseCode.USER_BANNED);
         }
-
-        return tokenService.build(user, rotation.newRefreshToken());
+        return user;
     }
 
 }

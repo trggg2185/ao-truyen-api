@@ -34,6 +34,7 @@ public interface MangaMapper {
     @Mapping(target = "transGroups", ignore = true)
     @Mapping(target = "chapters", ignore = true)
     @Mapping(target = "slug", ignore = true)
+    @Mapping(target = "coverImageUrl", ignore = true)
     @Mapping(target = "sequenceNumber", ignore = true)
     @Mapping(target = "latestChapterAt", ignore = true)
     @Mapping(target = "latestChapterIndex", ignore = true)

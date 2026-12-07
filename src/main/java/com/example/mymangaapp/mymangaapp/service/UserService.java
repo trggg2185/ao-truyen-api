@@ -1,6 +1,8 @@
 package com.example.mymangaapp.mymangaapp.service;
 
 import com.example.mymangaapp.mymangaapp.constant.RoleConstants;
+import com.example.mymangaapp.mymangaapp.repository.ReadingHistoryRepository;
+import com.example.mymangaapp.mymangaapp.repository.BookmarkRepository;
 import com.example.mymangaapp.mymangaapp.dto.common.PaginatedResponse;
 import com.example.mymangaapp.mymangaapp.dto.user.request.UserUpdateRequest;
 import com.example.mymangaapp.mymangaapp.dto.user.response.CurrentUserResponse;
@@ -17,7 +19,8 @@ import com.example.mymangaapp.mymangaapp.repository.TransGroupRepository;
 import com.example.mymangaapp.mymangaapp.repository.UserIdentityRepository;
 import com.example.mymangaapp.mymangaapp.repository.UserRepository;
 import com.example.mymangaapp.mymangaapp.security.utils.SecurityUtils;
-import com.example.mymangaapp.mymangaapp.service.storage.ObjectStorage;
+import com.example.mymangaapp.mymangaapp.security.service.CustomUserDetailsService;
+import com.example.mymangaapp.mymangaapp.repository.GroupJoinRequestRepository;
 import com.example.mymangaapp.mymangaapp.service.storage.StorageCleanup;
 import com.example.mymangaapp.mymangaapp.service.storage.StorageService;
 import com.example.mymangaapp.mymangaapp.utils.PaginationUtils;
@@ -29,12 +32,10 @@ import lombok.experimental.FieldDefaults;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
-import org.springframework.data.domain.Sort;
 import org.springframework.lang.NonNull;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.Instant;
 
 @Service
 @Slf4j
@@ -49,10 +50,13 @@ public class UserService {
 
     UserMapper userMapper;
 
-    ObjectStorage objectStorage;
     StorageService storageService;
     RefreshTokenService refreshTokenService;
     StorageCleanup storageCleanup;
+    CustomUserDetailsService authUsers;
+    GroupJoinRequestRepository groupJoinRequests;
+    BookmarkRepository bookmarks;
+    ReadingHistoryRepository readingHistory;
 
     // ---------------------------------- chức năng cho khách ---------------------------------------------------- //
 
@@ -93,19 +97,15 @@ public class UserService {
 
     @Transactional
     public CurrentUserResponse updateMyInfo(UserUpdateRequest request) {
-        String username = SecurityUtils.getCurrentUsername();
 
         User user = userRepository
-                .findByUsername(username)
+                .findByIdForUpdate(SecurityUtils.getCurrentUserId())
                 .orElseThrow(() -> new AppException(ResponseCode.USER_NOT_FOUND));
 
         userMapper.updateUserFromRequest(user, request);
 
         if (request.getAvatar() != null && !request.getAvatar().isEmpty()) {
-            if (user.getAvatar() != null && !user.getAvatar().isEmpty()) {
-                String prefix = StorageKeysUtils.avatarPrefix(user.getId());
-                objectStorage.deleteFilesWithPrefix(prefix, Instant.MAX);
-            }
+            storageService.deleteReplacedAfterCommit(user.getAvatar(), StorageKeysUtils.avatarPrefix(user.getId()));
 
             String avatarUrl = storageService.uploadAvatar(user.getId(), request.getAvatar());
             user.setAvatar(avatarUrl);
@@ -119,7 +119,7 @@ public class UserService {
         String currentUserId = SecurityUtils.getCurrentUserId();
 
         User user = userRepository
-                .findWithRolesById(currentUserId)
+                .findByIdForUpdate(currentUserId)
                 .orElseThrow(() -> new AppException(ResponseCode.USER_NOT_FOUND));
 
         if (userRepository.hasRole(currentUserId, RoleConstants.ADMIN)) {
@@ -131,7 +131,7 @@ public class UserService {
         }
 
         user.setStatus(UserStatus.DELETED);
-        user.setUsername("deleted_" + currentUserId.substring(0, 8));
+        user.setUsername("deleted_" + currentUserId);
         user.setDisplayName(null);
         user.setEmail(null);
         user.setBio(null);
@@ -142,6 +142,10 @@ public class UserService {
         user.getRoles().clear();
 
         userIdentityRepository.deleteAllByUserId(currentUserId);
+        groupJoinRequests.deletePendingByUserId(currentUserId);
+        bookmarks.removeAllForUser(currentUserId);
+        readingHistory.removeAllForUser(currentUserId);
+        authUsers.evict(currentUserId);
         refreshTokenService.revokeAllForUser(currentUserId);
         storageCleanup.deletePrefixAfterCommit(StorageKeysUtils.userPrefix(currentUserId));
     }
@@ -154,7 +158,7 @@ public class UserService {
             @NonNull String sortBy
     ) {
         // sort giảm dần
-        Pageable pageable = PaginationUtils.createPageable(page, size, sortBy, Sort.Direction.DESC);
+        Pageable pageable = PaginationUtils.createPageable(page, size, sortBy, "createdAt", "updatedAt", "username");
 
         Page<UserSummaryResponse> dtoPage = userRepository.findAllSummaries(pageable);
 
@@ -172,7 +176,7 @@ public class UserService {
     @Transactional
     public UserResponse updateUserById(@NonNull String id, @NonNull UserUpdateRequest request) {
         User user = userRepository
-                .findWithDetailsById(id)
+                .findByIdForUpdate(id)
                 .orElseThrow(() -> new AppException(ResponseCode.USER_NOT_FOUND));
 
         if (userRepository.hasRole(id, RoleConstants.ADMIN)) {
@@ -182,10 +186,7 @@ public class UserService {
         userMapper.updateUserFromRequest(user, request);
 
         if (request.getAvatar() != null && !request.getAvatar().isEmpty()) {
-            if (user.getAvatar() != null && !user.getAvatar().isEmpty()) {
-                String prefix = StorageKeysUtils.avatarPrefix(user.getId());
-                objectStorage.deleteFilesWithPrefix(prefix, Instant.MAX);
-            }
+            storageService.deleteReplacedAfterCommit(user.getAvatar(), StorageKeysUtils.avatarPrefix(user.getId()));
 
             String avatarUrl = storageService.uploadAvatar(user.getId(), request.getAvatar());
             user.setAvatar(avatarUrl);
@@ -197,28 +198,36 @@ public class UserService {
     @Transactional
     public void banUser(String userId) {
         User user = userRepository
-                .findById(userId)
+                .findByIdForUpdate(userId)
                 .orElseThrow(() -> new AppException(ResponseCode.USER_NOT_FOUND));
 
         if (userRepository.hasRole(userId, RoleConstants.ADMIN)) {
             throw new AppException(ResponseCode.CANNOT_MODIFY_ADMIN);
         }
 
+        if (user.getStatus() == UserStatus.DELETED) {
+            throw new AppException(ResponseCode.USER_NOT_FOUND);
+        }
         user.setStatus(UserStatus.BANNED);
+        authUsers.evict(userId);
         refreshTokenService.revokeAllForUser(userId);
     }
 
     @Transactional
     public void unbanUser(String userId) {
         User user = userRepository
-                .findById(userId)
+                .findByIdForUpdate(userId)
                 .orElseThrow(() -> new AppException(ResponseCode.USER_NOT_FOUND));
 
         if (userRepository.hasRole(userId, RoleConstants.ADMIN)) {
             throw new AppException(ResponseCode.CANNOT_MODIFY_ADMIN);
         }
 
+        if (user.getStatus() == UserStatus.DELETED) {
+            throw new AppException(ResponseCode.USER_NOT_FOUND);
+        }
         user.setStatus(UserStatus.ACTIVE);
+        authUsers.evict(userId);
     }
 
 }

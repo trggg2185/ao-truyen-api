@@ -10,8 +10,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.lang.NonNull;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.core.exception.SdkException;
@@ -19,7 +17,10 @@ import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.model.S3Exception;
 
 import java.io.IOException;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
@@ -71,7 +72,7 @@ public class StorageService {
     public String uploadAvatar(String userId, MultipartFile file) {
         try {
             byte[] bytes = imageProcessor.toAvatar(file);
-            return put(StorageKeysUtils.avatar(userId), bytes);
+            return putPermanent(StorageKeysUtils.avatar(userId), bytes);
         } catch (IOException | SdkException e) {
             log.error("Upload avatar cho user thất bại, userId={}", userId, e);
             throw new AppException(ResponseCode.FILE_UPLOAD_FAILED);
@@ -81,7 +82,7 @@ public class StorageService {
     public String uploadGroupAvatar(String groupId, MultipartFile file) {
         try {
             byte[] bytes = imageProcessor.toAvatar(file);
-            return put(StorageKeysUtils.groupAvatar(groupId), bytes);
+            return putPermanent(StorageKeysUtils.groupAvatar(groupId), bytes);
         } catch (IOException | SdkException e) {
             log.error("Upload avatar cho nhóm dịch thất bại, groupId={}", groupId, e);
             throw new AppException(ResponseCode.FILE_UPLOAD_FAILED);
@@ -91,7 +92,7 @@ public class StorageService {
     public String uploadGroupCover(String groupId, MultipartFile file) {
         try {
             byte[] bytes = imageProcessor.toGroupCover(file);
-            return put(StorageKeysUtils.groupCover(groupId), bytes);
+            return putPermanent(StorageKeysUtils.groupCover(groupId), bytes);
         } catch (IOException | SdkException e) {
             log.error("Upload ảnh bìa cho nhóm dịch thất bại, groupId={}", groupId, e);
             throw new AppException(ResponseCode.FILE_UPLOAD_FAILED);
@@ -123,7 +124,7 @@ public class StorageService {
         // 3. Tiến hành copy file
         try {
             for (int i = 0; i < tmpKeys.size(); i++) {
-                storage.copyFile(tmpKeys.get(i), destKeys.get(i), false);
+                storage.copyFile(tmpKeys.get(i), destKeys.get(i));
             }
         } catch (NoSuchKeyException e) {
             log.warn("File tmp không còn tồn tại (có thể đã bị dọn): {}", e.getMessage());
@@ -132,12 +133,24 @@ public class StorageService {
             log.error("Không kết nối được R2 khi copy file", e);
             throw new AppException(ResponseCode.STORAGE_SERVICE_UNAVAILABLE);
         } catch (S3Exception e) {
+            if (e.statusCode() == 404) throw new AppException(ResponseCode.FILE_INVALID);
             log.error("R2 trả lỗi khi copy file", e);
             throw new AppException(ResponseCode.STORAGE_SERVICE_ERROR);
         }
 
         // 4. Trả về public URLs
         return destKeys.stream().map(storage::toPublicUrl).toList();
+    }
+
+    public void deleteReplacedAfterCommit(String url, String expectedPrefix) {
+        deleteReplacedAfterCommit(Collections.singletonList(url), expectedPrefix);
+    }
+
+    public void deleteReplacedAfterCommit(Collection<String> urls, String expectedPrefix) {
+        String prefix = storage.toPublicUrl(expectedPrefix);
+        List<String> keys = urls.stream().filter(Objects::nonNull)
+                .filter(url -> url.startsWith(prefix)).map(storage::toKey).toList();
+        storageCleanup.deleteKeysAfterCommit(keys);
     }
 
     // -------------------------------------- private methods --------------------------------------
@@ -150,6 +163,11 @@ public class StorageService {
             log.error("Upload file tmp thất bại: {}", file.getOriginalFilename(), e);
             throw new AppException(ResponseCode.FILE_UPLOAD_FAILED);
         }
+    }
+
+    private String putPermanent(String key, byte[] bytes) {
+        storageCleanup.registerDeleteOnRollback(List.of(key));
+        return put(key, bytes);
     }
 
     private String put(String key, byte[] bytes) {

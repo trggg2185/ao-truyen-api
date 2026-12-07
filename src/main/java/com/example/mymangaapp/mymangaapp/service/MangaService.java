@@ -4,6 +4,7 @@ import com.example.mymangaapp.mymangaapp.constant.SequenceCounterConstants;
 import com.example.mymangaapp.mymangaapp.dto.category.response.CategoryResponse;
 import com.example.mymangaapp.mymangaapp.dto.common.PaginatedResponse;
 import com.example.mymangaapp.mymangaapp.dto.manga.request.MangaCreationRequest;
+import com.example.mymangaapp.mymangaapp.dto.manga.request.MangaFilterRequest;
 import com.example.mymangaapp.mymangaapp.dto.manga.request.MangaUpdateRequest;
 import com.example.mymangaapp.mymangaapp.dto.manga.response.MangaManagementResponse;
 import com.example.mymangaapp.mymangaapp.dto.manga.response.MangaResponse;
@@ -24,7 +25,6 @@ import com.example.mymangaapp.mymangaapp.repository.TransGroupRepository;
 import com.example.mymangaapp.mymangaapp.repository.projection.MangaCategoryProjection;
 import com.example.mymangaapp.mymangaapp.repository.projection.MangaTransGroupProjection;
 import com.example.mymangaapp.mymangaapp.security.utils.SecurityUtils;
-import com.example.mymangaapp.mymangaapp.service.storage.ObjectStorage;
 import com.example.mymangaapp.mymangaapp.service.storage.StorageCleanup;
 import com.example.mymangaapp.mymangaapp.service.storage.StorageService;
 import com.example.mymangaapp.mymangaapp.utils.PaginationUtils;
@@ -38,13 +38,11 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
-import org.springframework.data.domain.Sort;
 import org.springframework.lang.NonNull;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.Instant;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -60,7 +58,6 @@ public class MangaService {
 
     MangaMapper mangaMapper;
 
-    ObjectStorage objectStorage;
     StorageService storageService;
     SequenceCounterService sequenceCounterService;
     StorageCleanup storageCleanup;
@@ -71,8 +68,8 @@ public class MangaService {
     public MangaResponse createManga(@NonNull MangaCreationRequest request) {
         String currentUserId = SecurityUtils.getCurrentUserId();
 
-        TransGroup myGroup = transGroupRepository
-                .findByLeaderIdAndStatus(currentUserId, TransGroupStatus.APPROVED)
+        TransGroupSummaryResponse myGroup = transGroupRepository
+                .findSummaryByLeaderIdAndStatus(currentUserId, TransGroupStatus.APPROVED)
                 .orElseThrow(() -> new AppException(ResponseCode.TRANSGROUP_NOT_FOUND));
 
         Set<String> groupIds = new HashSet<>();
@@ -82,9 +79,14 @@ public class MangaService {
             groupIds.addAll(request.getTransGroups());
         }
 
-        List<TransGroup> transGroups = transGroupRepository.findAllByIdInAndStatus(groupIds, TransGroupStatus.APPROVED);
-        if (transGroups.isEmpty() || transGroups.size() != groupIds.size()) {
+        List<TransGroup> transGroups = transGroupRepository.lockAllById(groupIds);
+        if (transGroups.size() != groupIds.size()
+                || transGroups.stream().anyMatch(group -> group.getStatus() != TransGroupStatus.APPROVED)) {
             throw new AppException(ResponseCode.TRANSGROUP_NOT_FOUND);
+        }
+        if (transGroups.stream().noneMatch(group -> group.getId().equals(myGroup.getId())
+                && group.getLeader().getId().equals(currentUserId))) {
+            throw new AppException(ResponseCode.UNAUTHORIZED);
         }
 
         List<Category> categories = categoryRepository.findAllById(request.getCategoryIds());
@@ -97,7 +99,7 @@ public class MangaService {
         manga.setTransGroups(new HashSet<>(transGroups));
 
         long sequenceNumber = sequenceCounterService.next(SequenceCounterConstants.MANGA);
-        String slug = SlugUtils.generateSlug(manga.getName(), sequenceNumber);
+        String slug = SlugUtils.generateSlug(manga.getName(), sequenceNumber, 300);
 
         manga.setSequenceNumber(sequenceNumber);
         manga.setSlug(slug);
@@ -115,16 +117,18 @@ public class MangaService {
     @Transactional
     @PreAuthorize("@mangaSec.isLeaderOfManga(#mangaId)")
     public MangaResponse updateMangaById(@NonNull String mangaId, @NonNull MangaUpdateRequest request) {
+        Set<String> requestedGroups = request.getAddTransGroups();
+        List<TransGroup> lockedGroups = requestedGroups == null || requestedGroups.isEmpty()
+                ? List.of() : transGroupRepository.lockAllById(requestedGroups);
         Manga manga = mangaRepository
-                .findWithDetailsById(mangaId)
+                .findForUpdateById(mangaId)
                 .orElseThrow(() -> new AppException(ResponseCode.MANGA_NOT_FOUND));
 
-        mangaMapper.updateMangaFromRequest(manga, request);
-
-        if (request.getName() != null && !request.getName().isEmpty()) {
-            String slug = SlugUtils.generateSlug(request.getName(), manga.getSequenceNumber());
+        if (request.getName() != null && !request.getName().equals(manga.getName())) {
+            String slug = SlugUtils.generateSlug(request.getName(), manga.getSequenceNumber(), 300);
             manga.setSlug(slug);
         }
+        mangaMapper.updateMangaFromRequest(manga, request);
 
         if (request.getCategoryIds() != null && !request.getCategoryIds().isEmpty()) {
             List<Category> categories = categoryRepository.findAllById(request.getCategoryIds());
@@ -139,17 +143,13 @@ public class MangaService {
         }
 
         if (request.getCoverImageUrl() != null && !request.getCoverImageUrl().isEmpty()) {
-            if (manga.getCoverImageUrl() != null) {
-                String prefix = StorageKeysUtils.mangaCoverPrefix(manga.getId());
-                objectStorage.deleteFilesWithPrefix(prefix, Instant.MAX);
-            }
-
+            storageService.deleteReplacedAfterCommit(manga.getCoverImageUrl(), StorageKeysUtils.mangaCoverPrefix(mangaId));
             String coverDestKey = StorageKeysUtils.mangaCover(manga.getId());
             String finalCoverUrl = storageService.promoteTmpFile(request.getCoverImageUrl(), coverDestKey);
             manga.setCoverImageUrl(finalCoverUrl);
         }
 
-        addGroups(manga, request.getAddTransGroups());
+        addGroups(manga, requestedGroups, lockedGroups);
 
         return mangaMapper.toMangaResponse(mangaRepository.save(manga));
     }
@@ -230,7 +230,7 @@ public class MangaService {
             MangaStatus status, int page,
             int size, String sortBy
     ) {
-        Pageable pageable = PaginationUtils.createPageable(page, size, sortBy, Sort.Direction.DESC);
+        Pageable pageable = PaginationUtils.createPageable(page, size, sortBy, "createdAt", "updatedAt", "name", "totalViews");
         Page<MangaSummaryResponse> dtoPage = mangaRepository.findSummaries(status, pageable);
         return PaginatedResponse.of(dtoPage);
     }
@@ -239,14 +239,22 @@ public class MangaService {
 
     /*
      * Lấy danh sách truyện trang chủ có phân trang (GET /mangas):
-     * 1. Gọi findPublicPage(pageable) dùng DTO-based Projection lấy đúng 24 dòng MangaResponse dưới DB.
+     * 1. Gọi searchPublicMangas(...) dùng DTO-based Projection lấy đúng 24 dòng MangaResponse dưới DB.
      * 2. Gọi populateRelations(...) dùng Interface-based Projection nạp toàn bộ categories và transGroups
      *    của 24 bộ truyện đó chỉ bằng 2 câu query `WHERE m.id IN (...)`.
      */
-    public PaginatedResponse<MangaResponse> getMangas(int page, int size, String sortBy) {
-        Pageable pageable = PaginationUtils.createPageable(page, size, sortBy, Sort.Direction.DESC);
-
-        Page<MangaResponse> dtoPage = mangaRepository.findPublicPage(pageable);
+    public PaginatedResponse<MangaResponse> getMangas(MangaFilterRequest filter) {
+        String sortBy = "updatedAt".equals(filter.getSortBy()) ? "latestChapterAt" : filter.getSortBy();
+        Pageable pageable = PaginationUtils.createPageable(filter.getPage(), filter.getSize(), sortBy,
+                "createdAt", "latestChapterAt", "totalViews");
+        String keyword = filter.getKeyword();
+        if (keyword != null && !keyword.isBlank()) {
+            keyword = "%" + keyword.strip().replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
+        } else {
+            keyword = null;
+        }
+        Page<MangaResponse> dtoPage = mangaRepository.searchPublicMangas(
+                keyword, filter.getStatus(), filter.getCategoryId(), pageable);
         populateRelations(dtoPage.getContent());
 
         return PaginatedResponse.of(dtoPage);
@@ -280,11 +288,11 @@ public class MangaService {
             @NonNull String groupId, int page,
             int size, @NonNull String sortBy
     ) {
-        if (!transGroupRepository.existsById(groupId)) {
+        if (!transGroupRepository.existsByIdAndStatus(groupId, TransGroupStatus.APPROVED)) {
             throw new AppException(ResponseCode.TRANSGROUP_NOT_FOUND);
         }
 
-        Pageable pageable = PaginationUtils.createPageable(page, size, sortBy, Sort.Direction.DESC);
+        Pageable pageable = PaginationUtils.createPageable(page, size, sortBy, "createdAt", "updatedAt", "name", "totalViews");
 
         Page<MangaSummaryResponse> dtoPage = mangaRepository
                 .findSummariesByGroupId(groupId, pageable);
@@ -359,7 +367,7 @@ public class MangaService {
         }
     }
 
-    private void addGroups(Manga manga, Set<String> addIds) {
+    private void addGroups(Manga manga, Set<String> addIds, List<TransGroup> lockedGroups) {
         if (addIds == null || addIds.isEmpty())
             return;
 
@@ -374,8 +382,9 @@ public class MangaService {
         if (newIds.isEmpty())
             return;
 
-        List<TransGroup> newTransGroups = transGroupRepository
-                .findAllByIdInAndStatus(newIds, TransGroupStatus.APPROVED);
+        List<TransGroup> newTransGroups = lockedGroups.stream()
+                .filter(group -> newIds.contains(group.getId()) && group.getStatus() == TransGroupStatus.APPROVED)
+                .toList();
 
         if (newTransGroups.size() != newIds.size())
             throw new AppException(ResponseCode.TRANSGROUP_NOT_FOUND);

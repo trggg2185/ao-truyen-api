@@ -4,20 +4,33 @@ import com.example.mymangaapp.mymangaapp.dto.user.response.CurrentUserResponse;
 import com.example.mymangaapp.mymangaapp.dto.user.response.PublicUserProfileResponse;
 import com.example.mymangaapp.mymangaapp.dto.user.response.UserSummaryResponse;
 import com.example.mymangaapp.mymangaapp.entity.User;
+import com.example.mymangaapp.mymangaapp.enums.UserStatus;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.lang.NonNull;
 
 import java.util.Optional;
+import java.util.List;
 
 public interface UserRepository extends JpaRepository<User, String> {
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT u FROM User u WHERE u.id = :id")
+    Optional<User> findByIdForUpdate(String id);
+
+
     boolean existsByUsername(String username);
+    boolean existsByIdAndStatus(String id, UserStatus status);
+
+    @Query("SELECT u.id FROM User u WHERE u.transGroup.id = :groupId")
+    List<String> findMemberIds(String groupId);
 
     boolean existsByEmail(String email);
 
@@ -31,8 +44,6 @@ public interface UserRepository extends JpaRepository<User, String> {
             WHERE u.id = :userId AND r.name = :roleName
     """)
     boolean hasRole(String userId, String roleName);
-
-    Optional<User> findByUsername(String username);
 
     /*
      * DTO-based Projection cho GET /users/me:
@@ -90,23 +101,11 @@ public interface UserRepository extends JpaRepository<User, String> {
     """)
     Page<UserSummaryResponse> findAllSummaries(Pageable pageable);
 
-    @EntityGraph(attributePaths = { "roles" })
-    Optional<User> findWithRolesById(String id);
-
-    @EntityGraph(attributePaths = { "transGroup" })
-    Optional<User> findWithGroupById(String id);
-
     @EntityGraph(attributePaths = { "roles", "transGroup" })
     Optional<User> findWithDetailsById(@NonNull String id);
 
-    @EntityGraph(attributePaths = { "roles", "roles.permissions" })
-    Optional<User> findForAuthByUsername(@NonNull String username);
-
-    @EntityGraph(attributePaths = { "roles", "roles.permissions" })
-    Optional<User> findForAuthById(@NonNull String id);
-
     // Thao tác sẽ duyệt tất cả các user thuộc về nhóm dịch để set trường transgroup_id về null
-    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Modifying(flushAutomatically = true)
     @Query("UPDATE User u SET u.transGroup = null WHERE u.transGroup.id = :transGroupId")
     void clearTransGroupFromMembers(@Param("transGroupId") String id);
 

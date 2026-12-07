@@ -59,8 +59,12 @@ public interface MangaRepository extends JpaRepository<Manga, String> {
                 m.status, m.description, m.createdAt, m.totalViews, m.latestChapterIndex
             )
             FROM Manga m
+            WHERE (:keyword IS NULL OR LOWER(m.name) LIKE LOWER(:keyword) ESCAPE '!'
+                    OR LOWER(m.authorsName) LIKE LOWER(:keyword) ESCAPE '!')
+              AND (:status IS NULL OR m.status = :status)
+              AND (:categoryId IS NULL OR EXISTS (SELECT 1 FROM m.categories c WHERE c.id = :categoryId))
     """)
-    Page<MangaResponse> findPublicPage(Pageable pageable);
+    Page<MangaResponse> searchPublicMangas(String keyword, MangaStatus status, Long categoryId, Pageable pageable);
 
     @Query("""
             SELECT  new com.example.mymangaapp.mymangaapp.dto.manga.response.MangaResponse(
@@ -176,7 +180,7 @@ public interface MangaRepository extends JpaRepository<Manga, String> {
             )
             FROM Manga m
             JOIN m.transGroups tg
-            WHERE tg.id = :groupId
+            WHERE tg.id = :groupId AND tg.status = com.example.mymangaapp.mymangaapp.enums.TransGroupStatus.APPROVED
     """)
     Page<MangaSummaryResponse> findSummariesByGroupId(@Param("groupId") String groupId, Pageable pageable);
 
@@ -184,12 +188,12 @@ public interface MangaRepository extends JpaRepository<Manga, String> {
     @Query("SELECT m FROM Manga m WHERE m.id = :mangaId")
     Optional<Manga> findForUpdateById(@Param("mangaId") String mangaId);
 
-    // Vẫn giữ cho luồng updateMangaById (cần Entity có quản lý trạng thái để sửa ManyToMany)
-    @EntityGraph(attributePaths = { "categories", "transGroups" })
-    Optional<Manga> findWithDetailsById(String id);
+    @Query("SELECT m.id FROM Manga m JOIN m.transGroups g WHERE g.id = :groupId")
+    List<String> findIdsByGroup(String groupId);
 
-    @EntityGraph(attributePaths = { "transGroups" })
-    Optional<Manga> findWithTransGroupsById(String id);
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT m FROM Manga m WHERE m.id IN :ids ORDER BY m.id")
+    List<Manga> lockAllById(List<String> ids);
 
     // Check xem có đúng là leader của nhóm đang dịch manga này không
     @Query("""

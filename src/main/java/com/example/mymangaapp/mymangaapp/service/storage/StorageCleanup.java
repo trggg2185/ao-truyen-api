@@ -43,6 +43,22 @@ public class StorageCleanup {
 
     }
 
+    public void deleteKeysAfterCommit(List<String> keys) {
+        if (keys.isEmpty()) return;
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                storageExecutor.execute(() -> {
+                    try {
+                        objectStorage.deleteFiles(keys);
+                    } catch (Exception e) {
+                        log.error("Could not delete {} replaced objects", keys.size(), e);
+                    }
+                });
+            }
+        });
+    }
+
     // Dọn rác nếu transaction bị rollback
     public void registerDeleteOnRollback(List<String> keys) {
         // Kiểm tra xem luồng hiện tại có đang nằm trong 1 Transaction thật hay không
@@ -53,7 +69,7 @@ public class StorageCleanup {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCompletion(int status) {
-                if (status == STATUS_COMMITTED) return;
+                if (status != STATUS_ROLLED_BACK) return;
 
                 try {
                     objectStorage.deleteFiles(keys);

@@ -2,6 +2,8 @@ package com.example.mymangaapp.mymangaapp.service.storage;
 
 import com.example.mymangaapp.mymangaapp.exception.AppException;
 import com.example.mymangaapp.mymangaapp.exception.ResponseCode;
+import lombok.AccessLevel;
+import lombok.experimental.FieldDefaults;
 import net.coobird.thumbnailator.Thumbnails;
 import net.coobird.thumbnailator.geometry.Positions;
 import org.springframework.stereotype.Component;
@@ -19,20 +21,21 @@ import java.util.Set;
 
 // Class này chỉ chuyên xử lý ảnh
 @Component
+@FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
 public class ImageProcessor {
 
-    public static final String OUTPUT_EXTENSION = "webp";
-    public static final String OUTPUT_CONTENT_TYPE = "image/webp";
+    public static String OUTPUT_EXTENSION = "webp";
+    public static String OUTPUT_CONTENT_TYPE = "image/webp";
 
-    private static final Set<String> VALID_EXTENSIONS = Set.of("jpg", "jpeg", "png", "webp");
-    private static final float QUALITY = 0.8f; // chất lượng ảnh
-    private static final long BYPASS_MAX_SIZE = 1024 * 1024;   // webp <= 1MB thì giữ nguyên
-    private static final long MAX_PIXELS = 40_000_000L;
-    private static final int AVATAR_SIZE = 256; // kích thước chiều dài + rộng của avatar (áp dụng cả user và group)
-    private static final int PAGE_MAX_WIDTH = 1200; // kíchthước chiều dài tối đa của ảnh cho chương truyện
-    private static final int MANGA_COVER_MAX_WIDTH = 600; // kích thước chiều dài tối đa ảnh bìa truyện, dọc, giữ tỷ lệ gốc
-    private static final int GROUP_COVER_WIDTH = 1200; // kích thước chiều dài ảnh bìa nhóm dịch, ngang 3:1
-    private static final int GROUP_COVER_HEIGHT = 400; // kích thước chiều rộng ảnh bìa nhóm dịch
+    static Set<String> VALID_EXTENSIONS = Set.of("jpg", "jpeg", "png", "webp");
+    static float QUALITY = 0.8f; // chất lượng ảnh
+    static long BYPASS_MAX_SIZE = 1024 * 1024;   // webp <= 1MB thì giữ nguyên
+    //private static final long MAX_PIXELS = 40_000_000L;
+    static int AVATAR_SIZE = 256; // kích thước chiều dài + rộng của avatar (áp dụng cả user và group)
+    static int PAGE_MAX_WIDTH = 1200; // kíchthước chiều dài tối đa của ảnh cho chương truyện
+    static int MANGA_COVER_MAX_WIDTH = 600; // kích thước chiều dài tối đa ảnh bìa truyện, dọc, giữ tỷ lệ gốc
+    static int GROUP_COVER_WIDTH = 1200; // kích thước chiều dài ảnh bìa nhóm dịch, ngang 3:1
+    static int GROUP_COVER_HEIGHT = 400; // kích thước chiều rộng ảnh bìa nhóm dịch
 
     /** Ảnh trang truyện: giới hạn chiều rộng 1200px, đổi sang webp. */
     public byte[] optimize(MultipartFile file) throws IOException {
@@ -125,8 +128,8 @@ public class ImageProcessor {
             ImageReader reader = readers.next();
             try {
                 reader.setInput(in);
-                long pixels = (long) reader.getWidth(0) * reader.getHeight(0);
-                if (pixels > MAX_PIXELS) throw new AppException(ResponseCode.FILE_SIZE_INVALID);
+                /*long pixels = (long) reader.getWidth(0) * reader.getHeight(0);
+                if (pixels > MAX_PIXELS) throw new AppException(ResponseCode.FILE_SIZE_INVALID);*/
                 return reader.read(0);
             } finally {
                 reader.dispose();

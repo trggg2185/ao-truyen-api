@@ -9,7 +9,7 @@ Dự án cho phép độc giả tìm kiếm, đọc truyện theo chương/trang
   - Đăng nhập/Đăng ký tự động qua Google ID Token (`POST /auth/social/google`), liên kết đa danh tính qua bảng `user_identity`.
   - Access Token dạng JWT (HS512, ngắn hạn, lưu trên RAM frontend) kết hợp Refresh Token dạng chuỗi ngẫu nhiên 256-bit (băm SHA-256 lưu Redis, xoay vòng nguyên tử bằng Lua script `refresh_token.lua` và gắn vào `HttpOnly` cookie).
 - **Phân quyền (RBAC + Method Security)**:
-  - Phân quyền theo Role (`ADMIN`, `USER`, `TRANSLATOR`) và Permission (`CREATE_POST`, `CREATE_MANGA`, `UPDATE_MANGA`), kết hợp kiểm tra quyền sở hữu ở tầng Service (`@PreAuthorize` với `mangaSec`, `groupSec`, `chapterSec`, `userSec`).
+  - API kiểm tra Role (`ADMIN`, `USER`, `TRANSLATOR`) và quyền thao tác trên dữ liệu ở tầng Service. Các Permission được quản lý cùng Role qua API quản trị.
 - **Quản lý Nhóm dịch (Translation Groups)**:
   - Quy trình gửi yêu cầu tạo nhóm dịch (Admin duyệt), xin gia nhập nhóm dịch (Leader duyệt), trục xuất thành viên (kick), chuyển nhượng quyền Leader, xoá mềm nhóm dịch (kiểm tra truyện mồ côi trước khi xoá).
 - **Quản lý Truyện, Thể loại, Chương và Trang ảnh**:
@@ -34,7 +34,7 @@ Dự án cho phép độc giả tìm kiếm, đọc truyện theo chương/trang
 
 ## Cấu hình biến môi trường (`.env`)
 
-Sao chép `.env.example` thành `.env` hoặc thiết lập các biến môi trường sau trước khi chạy:
+Dùng `.env.example` làm mẫu. Trước khi chạy, nạp các biến sau vào môi trường của tiến trình Java hoặc cấu hình chạy trong IDE.
 
 | Biến môi trường | Mô tả |
 | --- | --- |
@@ -73,6 +73,16 @@ Từ thư mục gốc của dự án:
 ```
 
 Base URL mặc định tại local: `http://localhost:8080/mymangaapp`
+
+### Migration production
+
+Chạy với `SPRING_PROFILES_ACTIVE=prod`. Profile này chạy Flyway, dùng Hibernate để kiểm tra schema và mặc định bật cookie `Secure`. Cấu hình `DB_USERNAME` và `CORS_ALLOWED_ORIGINS` theo môi trường triển khai.
+
+- **Database mới**. Tạo database MySQL 8 với charset `utf8mb4`. Khi ứng dụng khởi động, Flyway sẽ chạy V1 và V2.
+- **Database cũ do Hibernate tạo**. Dừng phiên bản cũ, sao lưu và đối chiếu schema trên bản sao với [V1](src/main/resources/db/migration/V1__init_schema.sql). Khi schema khớp, đánh dấu baseline Flyway ở phiên bản `1` và khởi động với profile `prod` để chạy V2. V2 thêm bảng tủ truyện và lịch sử, cập nhật metadata chương cùng tổng lượt xem, và căn chỉnh bộ đếm slug. Giữ các slug nhóm cũ để URL đã chia sẻ tiếp tục truy cập được cho tới khi nhóm đổi tên. [Lệnh baseline của Flyway](https://documentation.red-gate.com/flyway/reference/commands/baseline)
+- **Reverse proxy**. Khi triển khai sau proxy, đặt `FORWARD_HEADERS_STRATEGY=native` và `TRUSTED_PROXY_IP_REGEX` khớp chính xác IP trực tiếp của proxy. Proxy cần ghi lại `X-Forwarded-For` từ kết nối đáng tin cậy và cổng backend chỉ nên nhận kết nối từ proxy. [Tomcat Remote IP Valve](https://tomcat.apache.org/tomcat-10.1-doc/config/valve.html)
+
+Khi nâng cấp, để lịch đồng bộ lượt xem của bản cũ hoàn tất lô Redis `mymangaapp:views:chapter:processing` trước điểm chuyển phiên bản. Nếu còn lô dở, đối chiếu với MySQL trước khi khởi động bản mới để tránh ghi lại lượt xem đã commit từ bản cũ.
 
 ## Cấu trúc thư mục
 

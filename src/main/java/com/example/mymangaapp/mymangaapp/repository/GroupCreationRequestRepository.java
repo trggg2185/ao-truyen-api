@@ -16,7 +16,8 @@ public interface GroupCreationRequestRepository extends JpaRepository<GroupCreat
 
     boolean existsByCreatorIdAndStatus(String creatorId, GroupCreationRequestStatus status);
 
-    boolean existsByGroupName(String groupName);
+    @Query("SELECT r.creator.id FROM GroupCreationRequest r WHERE r.id = :id")
+    Optional<String> findCreatorId(String id);
 
     @EntityGraph(attributePaths = { "creator" })
     Optional<GroupCreationRequest> findWithCreatorById(String id);

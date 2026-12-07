@@ -21,40 +21,40 @@ import com.example.mymangaapp.mymangaapp.utils.PaginationUtils;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
-import org.springframework.data.domain.Sort;
 import org.springframework.lang.NonNull;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Isolation;
+import com.example.mymangaapp.mymangaapp.enums.UserStatus;
+import com.example.mymangaapp.mymangaapp.repository.GroupJoinRequestRepository;
 
 @Service
 @RequiredArgsConstructor
 @FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
-@Slf4j
 public class GroupCreationRequestService {
 
     GroupCreationRequestRepository groupCreationRequestRepository;
     TransGroupRepository transGroupRepository;
     UserRepository userRepository;
+    GroupJoinRequestRepository groupJoinRequestRepository;
     GroupCreationRequestMapper groupCreationRequestMapper;
     TransGroupMapper transGroupMapper;
     TransGroupService transGroupService;
 
     // -----------------------------chức năng dành cho user đã đăng nhập -------------------------------------
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public CreationRequestResponse requestCreateGroup(@NonNull CreationRequest request) {
         String currentUserId = SecurityUtils.getCurrentUserId();
+
+        User user = lockUser(currentUserId);
+        requireEligible(user);
 
         if (groupCreationRequestRepository.existsByCreatorIdAndStatus(currentUserId, GroupCreationRequestStatus.PENDING)) {
             throw new AppException(ResponseCode.TRANSGROUP_CREATION_REQUEST_ALREADY_EXISTED);
         }
-
-        User user = userRepository
-                .findById(currentUserId)
-                .orElseThrow(() -> new AppException(ResponseCode.USER_NOT_FOUND));
 
         GroupCreationRequest groupCreationRequest = groupCreationRequestMapper.toGroupCreationRequest(request);
         groupCreationRequest.setCreator(user);
@@ -72,7 +72,7 @@ public class GroupCreationRequestService {
             @NonNull String sortBy) {
 
         String currentUserId = SecurityUtils.getCurrentUserId();
-        Pageable pageable = PaginationUtils.createPageable(page, size, sortBy, Sort.Direction.DESC);
+        Pageable pageable = PaginationUtils.createPageable(page, size, sortBy, "createdAt", "updatedAt");
 
         // Dùng DTO-based Projection: truy vấn thẳng ra Page<CreationRequestResponse>, không nạp Entity User
         Page<CreationRequestResponse> dtoPage = groupCreationRequestRepository
@@ -83,24 +83,12 @@ public class GroupCreationRequestService {
 
     // ----------------------------------chức năng cho admin ----------------------------------------
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public TransGroupResponse approveCreateGroup(@NonNull String requestId) {
-        GroupCreationRequest groupCreationRequest = groupCreationRequestRepository
-                .findWithCreatorById(requestId)
-                .orElseThrow(() -> new AppException(ResponseCode.TRANSGROUP_CREATION_REQUEST_NOT_FOUND));
-
-        if (!groupCreationRequest.getStatus().equals(GroupCreationRequestStatus.PENDING)) {
-            throw new AppException(ResponseCode.TRANSGROUP_CREATION_REQUEST_STATUS_INVALID);
-        }
+        GroupCreationRequest groupCreationRequest = lockPendingRequest(requestId);
 
         User creator = groupCreationRequest.getCreator();
-
-        boolean isLeadingActiveGroup =
-                transGroupRepository.existsByLeaderIdAndStatus(creator.getId(), TransGroupStatus.APPROVED);
-
-        if (creator.getTransGroup() != null || isLeadingActiveGroup) {
-            throw new AppException(ResponseCode.USER_ALREADY_IN_GROUP);
-        }
+        requireEligible(creator);
 
         User reviewer = userRepository
                 .findById(SecurityUtils.getCurrentUserId())
@@ -113,23 +101,17 @@ public class GroupCreationRequestService {
         groupCreationRequest.setCreatedGroup(createdGroup);
         groupCreationRequest.setReviewer(reviewer);
 
-        groupCreationRequestRepository.save(groupCreationRequest);
+        groupJoinRequestRepository.deletePendingByUserId(creator.getId());
 
         return transGroupMapper.toTransGroupResponse(createdGroup);
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public CreationRequestResponse rejectCreateGroup(@NonNull String requestId) {
-        GroupCreationRequest groupCreationRequest = groupCreationRequestRepository
-                .findWithCreatorById(requestId)
-                .orElseThrow(() -> new AppException(ResponseCode.TRANSGROUP_CREATION_REQUEST_NOT_FOUND));
-
-        if (!groupCreationRequest.getStatus().equals(GroupCreationRequestStatus.PENDING)) {
-            throw new AppException(ResponseCode.TRANSGROUP_CREATION_REQUEST_STATUS_INVALID);
-        }
+        GroupCreationRequest groupCreationRequest = lockPendingRequest(requestId);
 
         User reviewer = userRepository
-                .findByUsername(SecurityUtils.getCurrentUsername())
+                .findById(SecurityUtils.getCurrentUserId())
                 .orElseThrow(() -> new AppException(ResponseCode.USER_NOT_FOUND));
 
         groupCreationRequest.setStatus(GroupCreationRequestStatus.REJECTD);
@@ -140,12 +122,39 @@ public class GroupCreationRequestService {
         );
     }
 
+    private User lockUser(String userId) {
+        return userRepository.findByIdForUpdate(userId)
+                .orElseThrow(() -> new AppException(ResponseCode.USER_NOT_FOUND));
+    }
+
+    private GroupCreationRequest lockPendingRequest(String requestId) {
+        String creatorId = groupCreationRequestRepository.findCreatorId(requestId)
+                .orElseThrow(() -> new AppException(ResponseCode.TRANSGROUP_CREATION_REQUEST_NOT_FOUND));
+        lockUser(creatorId);
+        GroupCreationRequest request = groupCreationRequestRepository.findWithCreatorById(requestId)
+                .orElseThrow(() -> new AppException(ResponseCode.TRANSGROUP_CREATION_REQUEST_NOT_FOUND));
+        if (request.getStatus() != GroupCreationRequestStatus.PENDING) {
+            throw new AppException(ResponseCode.TRANSGROUP_CREATION_REQUEST_STATUS_INVALID);
+        }
+        return request;
+    }
+
+    private void requireEligible(User user) {
+        if (user.getStatus() != UserStatus.ACTIVE) {
+            throw new AppException(ResponseCode.USER_BANNED);
+        }
+        if (user.getTransGroup() != null
+                || transGroupRepository.existsByLeaderIdAndStatus(user.getId(), TransGroupStatus.APPROVED)) {
+            throw new AppException(ResponseCode.USER_ALREADY_IN_GROUP);
+        }
+    }
+
     @Transactional(readOnly = true)
     public PaginatedResponse<CreationRequestResponse> getAllCreationRequests(
             GroupCreationRequestStatus status, int page,
             int size, @NonNull String sortBy
     ) {
-        Pageable pageable = PaginationUtils.createPageable(page, size, sortBy, Sort.Direction.DESC);
+        Pageable pageable = PaginationUtils.createPageable(page, size, sortBy, "createdAt", "updatedAt");
 
         // Truyền creatorId = null để lấy yêu cầu của mọi user, có thể lọc theo status
         Page<CreationRequestResponse> dtoPage = groupCreationRequestRepository

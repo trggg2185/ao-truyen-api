@@ -46,6 +46,7 @@ public class SecutityConfig {
             "/mangas/newly", // lấy top 10 manga mới tạo
             "/mangas/{id}", // lấy info manga theo id
             "/transgroups/{id}/mangas", // lấy các manga đang dịch của nhóm
+            "/mangas/{id}/chapters/{chapterId}",
             "/mangas/{id}/chapters", // lấy các chapter của 1 manga
             "/chapters/{id}/pages", // lấy các ảnh của 1 chapter
             "/categories", // lấy tất cả các thể loại
@@ -64,6 +65,7 @@ public class SecutityConfig {
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(request -> request
                         .requestMatchers(HttpMethod.POST, POST_PUBLIC_ENDPOINTS).permitAll()
+                        .requestMatchers(HttpMethod.GET, "/users/me", "/users/me/**").authenticated()
                         .requestMatchers(HttpMethod.GET, GET_PUBLIC_ENDPOINTS).permitAll()
                         .requestMatchers(ADMIN_ENDPOINTS).hasRole(RoleConstants.ADMIN)
                         .anyRequest().authenticated())

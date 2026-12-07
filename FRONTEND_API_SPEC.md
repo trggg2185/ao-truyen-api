@@ -80,7 +80,7 @@ The API is stateless and uses **Social Login (Google ID Token)** + **short-lived
 }
 ```
 
-Request query parameters: `page` (0-based), `size`, `sortBy` (descending). Response `currentPage` is 1-based.
+Request query parameters are `page` (0-based), `size` (1–50), and `sortBy` (descending). Unsupported sort fields fall back to the endpoint default. Response `currentPage` is 1-based.
 
 ---
 
@@ -278,6 +278,8 @@ interface ChapterResponse {
   views: number;
   pageUrls: string[];
   updatedAt: string;
+  prevChapterId?: string | null;
+  nextChapterId?: string | null;
 }
 
 interface ChapterSummaryResponse {
@@ -402,7 +404,7 @@ interface DeletePermissionResponse { permissionId: string; }
 - `DELETE /admin/categories/{id}` → `ApiResponse<DeleteCategoryResponse>`
 
 ### 7.4 Manga (`/mangas`, `/admin/mangas`, `/transgroups/{groupId}/mangas`)
-- `GET /mangas?page=0&size=24&sortBy=createdAt` (public) → `ApiResponse<PaginatedResponse<MangaResponse>>`
+- `GET /mangas?page=0&size=24&sortBy=createdAt&keyword=&status=&categoryId=` (public) → `ApiResponse<PaginatedResponse<MangaResponse>>`. Optional filters match manga or author name, manga status, and category ID. Supported sorts are `createdAt`, `latestChapterAt` (also accepts `updatedAt`), and `totalViews`.
 - `GET /mangas/recently-updated` (public, top 20 ordered by `latestChapterAt DESC`) → `ApiResponse<MangaResponse[]>`
 - `GET /mangas/newly` (public, top 10 newly created manga that have at least 1 chapter) → `ApiResponse<MangaResponse[]>`
 - `GET /mangas/{idOrSlug}` (public) → `ApiResponse<MangaResponse>`
@@ -416,9 +418,29 @@ interface DeletePermissionResponse { permissionId: string; }
 
 ### 7.5 Chapters & Pages (`/mangas/{mangaId}/chapters`, `/chapters/{chapterId}/pages`)
 - `GET /mangas/{mangaId}/chapters?page=0&size=20&sortBy=chapterIndex` (public) → `ApiResponse<PaginatedResponse<ChapterSummaryResponse>>`
+- `GET /mangas/{mangaId}/chapters/{chapterId}` (public) → `ApiResponse<ChapterResponse>` with ordered `pageUrls`, `prevChapterId`, and `nextChapterId`. A missing neighbor is absent or null.
 - `POST /mangas/{mangaId}/chapters` (member/leader/admin) → `ApiResponse<ChapterResponse>`
+- `PATCH /mangas/{mangaId}/chapters/{chapterId}` (member/leader/admin) → `ApiResponse<ChapterResponse>`. Optional JSON fields are `chapterIndex`, `title`, and `pageUrls`. When provided, `pageUrls` is the full ordered list of 1–150 images, using current URLs from the same chapter or newly uploaded temporary URLs.
 - `DELETE /mangas/{mangaId}/chapters/{chapterId}` (member/leader/admin) → `ApiResponse<DeleteChapterResponse>`
 - `GET /chapters/{chapterId}/pages?sortBy=pageNumber` (public) → `ApiResponse<PageResponse[]>`
+
+#### Bookmarks and reading history
+
+All endpoints in this section require an access token.
+
+- `POST /mangas/{mangaId}/bookmarks` adds a bookmark. `DELETE /mangas/{mangaId}/bookmarks` removes it. Both are idempotent and return `ApiResponse<void>`.
+- `GET /users/me/bookmarks?page=0&size=24` → `ApiResponse<PaginatedResponse<MangaSummaryResponse>>`, newest bookmark first.
+- `PUT /mangas/{mangaId}/reading-history` with JSON `{"chapterId":"..."}` saves the current chapter for one manga and returns `ApiResponse<void>`. Call this after a signed-in reader opens a chapter.
+- `GET /users/me/reading-history?page=0&size=24` → `ApiResponse<PaginatedResponse<ReadingHistoryResponse>>`, most recently read first.
+
+```ts
+interface ReadingHistoryResponse {
+  manga: MangaSummaryResponse;
+  lastChapterId: string;
+  lastChapterIndex: number;
+  lastReadAt: string;
+}
+```
 
 ### 7.6 Translation Groups (`/transgroups`, `/admin/transgroups`)
 - `GET /users/me/transgroups` → `ApiResponse<TransGroupOfUserResponse>`

@@ -20,6 +20,8 @@ public interface ChapterMapper {
 
     @Mapping(target = "mangaName", source = "manga.name")
     @Mapping(target = "pageUrls", source = "pages")
+    @Mapping(target = "prevChapterId", ignore = true)
+    @Mapping(target = "nextChapterId", ignore = true)
     ChapterResponse toChapterResponse(Chapter chapter);
 
     default String mapPageToUrl(Page page) {

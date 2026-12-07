@@ -187,6 +187,7 @@ public enum ResponseCode {
     // ==================================================== 6xxx - REQUEST ============================================
     RATE_LIMIT_EXCEEDED("6001", "Đạt giới hạn thao tác, vui lòng thử lại sau!", HttpStatus.TOO_MANY_REQUESTS),
     METHOD_NOT_ALLOWED("6002", "Phương thức không được phép!", HttpStatus.METHOD_NOT_ALLOWED),
+    ENDPOINT_NOT_FOUND("6003", "Đường dẫn không tồn tại!", HttpStatus.NOT_FOUND),
 
 
     // ===================================================== 9xxx - INTERNAL ==========================================
@@ -194,8 +195,8 @@ public enum ResponseCode {
     UNCATEGORIZED_ERROR("9001", "Lỗi không xác định!", HttpStatus.INTERNAL_SERVER_ERROR),
     ENUM_KEY_INVALID("9002", "Enum key không hợp lệ!", HttpStatus.INTERNAL_SERVER_ERROR),
     RUNTIME_EXCEPTION("9003", "Lỗi ngoại lệ runtime!", HttpStatus.INTERNAL_SERVER_ERROR),
-    URL_INVALID("9004", "Lỗi url không hợp lệ!", HttpStatus.INTERNAL_SERVER_ERROR),
-    HTTP_MESSAGE_NOT_READABLE("9005", "Lỗi không thể đọc message HTTP!", HttpStatus.INTERNAL_SERVER_ERROR),
+    URL_INVALID("9004", "Lỗi url không hợp lệ!", HttpStatus.BAD_REQUEST),
+    HTTP_MESSAGE_NOT_READABLE("9005", "Lỗi không thể đọc message HTTP!", HttpStatus.BAD_REQUEST),
     SOCIAL_SERVICE_UNAVAILABLE("9006", "Mất kết nối tới nhà cung cấp đăng nhập!", HttpStatus.INTERNAL_SERVER_ERROR),
 
     // --- File / Storage ---

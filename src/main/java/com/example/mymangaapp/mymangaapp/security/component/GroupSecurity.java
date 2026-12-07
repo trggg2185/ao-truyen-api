@@ -1,6 +1,7 @@
 package com.example.mymangaapp.mymangaapp.security.component;
 
 import com.example.mymangaapp.mymangaapp.repository.TransGroupRepository;
+import com.example.mymangaapp.mymangaapp.enums.TransGroupStatus;
 import com.example.mymangaapp.mymangaapp.security.utils.SecurityUtils;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
@@ -29,7 +30,7 @@ public class GroupSecurity {
     public boolean isGroupLeader(String groupId) {
         String currentUserId = SecurityUtils.getCurrentUserId();
 
-        return transGroupRepository.existsByIdAndLeaderId(groupId, currentUserId);
+        return transGroupRepository.existsByIdAndLeaderIdAndStatus(groupId, currentUserId, TransGroupStatus.APPROVED);
     }
 
 }

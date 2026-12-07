@@ -51,13 +51,16 @@ public interface GroupJoinRequestRepository extends JpaRepository<GroupJoinReque
 
     boolean existsByUserIdAndStatus(String userId, GroupJoinRequestStatus status);
 
-    @Modifying(clearAutomatically = true, flushAutomatically = true)
-    @Query("""
-            UPDATE GroupJoinRequest r
-            SET r.status = REJECTED
-            WHERE r.status = PENDING AND r.transGroup.id = :groupId
-    """)
-    void rejectPendingByGroupId(@Param("groupId") String groupId);
+    @Query("SELECT r.user.id FROM GroupJoinRequest r WHERE r.id = :id AND r.transGroup.id = :groupId")
+    Optional<String> findApplicantId(String id, String groupId);
+
+    @Modifying(flushAutomatically = true)
+    @Query("DELETE FROM GroupJoinRequest r WHERE r.status = PENDING AND r.transGroup.id = :groupId")
+    void deletePendingByGroupId(String groupId);
+
+    @Modifying(flushAutomatically = true)
+    @Query("DELETE FROM GroupJoinRequest r WHERE r.status = PENDING AND r.user.id = :userId")
+    void deletePendingByUserId(String userId);
 
     @EntityGraph(attributePaths = { "transGroup", "user" })
     Optional<GroupJoinRequest> findByTransGroupIdAndUserIdAndStatus(

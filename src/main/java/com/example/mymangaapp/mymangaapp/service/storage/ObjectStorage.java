@@ -37,20 +37,11 @@ public class ObjectStorage {
                 RequestBody.fromBytes(data));
     }
 
-    public void copyFile(String sourceKey, String destinationKey, boolean deleteSource) {
+    public void copyFile(String sourceKey, String destinationKey) {
         s3Client.copyObject(CopyObjectRequest.builder()
                 .sourceBucket(bucket).sourceKey(sourceKey)
                 .destinationBucket(bucket).destinationKey(destinationKey)
                 .build());
-        log.info("Copy file thành công");
-
-        if (deleteSource) deleteFile(sourceKey);
-        //return toPublicUrl(destinationKey);
-    }
-
-    public void deleteFile(String key) {
-        s3Client.deleteObject(b -> b.bucket(bucket).key(key));
-        log.info("Đã xoá file");
     }
 
     /** Xóa các file dưới prefix có lastModified trước threshold. Trả về số file xóa thành công. */

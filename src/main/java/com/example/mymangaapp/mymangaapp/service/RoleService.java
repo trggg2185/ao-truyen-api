@@ -2,6 +2,8 @@ package com.example.mymangaapp.mymangaapp.service;
 
 import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import com.example.mymangaapp.mymangaapp.constant.RoleConstants;
 
 import org.springframework.lang.NonNull;
 import org.springframework.stereotype.Service;
@@ -52,7 +54,7 @@ public class RoleService {
 
         List<Permission> permissions = permissionRepository.findAllById(request.getPermissions());
 
-        if (CollectionUtils.isEmpty(permissions)) {
+        if (permissions.size() != new HashSet<>(request.getPermissions()).size()) {
             throw new AppException(ResponseCode.PERMISSION_INVALID);
         }
 
@@ -76,6 +78,9 @@ public class RoleService {
     @Transactional
     public void deleteRoleById(@NonNull String id) {
 
+        if (Set.of(RoleConstants.ADMIN, RoleConstants.USER, RoleConstants.TRANSLATOR).contains(id)) {
+            throw new AppException(ResponseCode.UNAUTHORIZED);
+        }
         if (!roleRepository.existsById(id)) {
             throw new AppException(ResponseCode.ROLE_NOT_FOUND);
         }

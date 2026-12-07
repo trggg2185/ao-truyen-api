@@ -9,7 +9,6 @@ import com.example.mymangaapp.mymangaapp.security.utils.JwtUtils;
 import com.example.mymangaapp.mymangaapp.service.auth.AuthService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.lang.NonNull;
@@ -28,7 +27,6 @@ import lombok.experimental.FieldDefaults;
 @RequestMapping("/auth")
 @RequiredArgsConstructor
 @FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
-@Slf4j
 public class AuthController {
     
     AuthService authService;
@@ -71,11 +69,11 @@ public class AuthController {
     @PostMapping("/logout")
     @RateLimit(capacity = 10, limitType = LimitType.USER_ID)
     public ResponseEntity<ApiResponse<Void>> logout(
-            @CookieValue(name = RefreshCookieFactory.NAME, required = false) String refeshToken,
+            @CookieValue(name = RefreshCookieFactory.NAME, required = false) String refreshToken,
             HttpServletRequest request
     ) {
 
-        authService.logout(refeshToken, jwtUtils.parseToken(request));
+        authService.logout(refreshToken, jwtUtils.parseToken(request));
 
         return ResponseEntity.ok()
                 .header(HttpHeaders.SET_COOKIE, refreshCookieFactory.clear())
@@ -85,10 +83,10 @@ public class AuthController {
     @PostMapping("/refresh")
     @RateLimit(capacity = 10, limitType = LimitType.USER_ID)
     public ResponseEntity<ApiResponse<AuthResponse>> refresh(
-            @CookieValue(name = RefreshCookieFactory.NAME, required = false) String refeshToken
+            @CookieValue(name = RefreshCookieFactory.NAME, required = false) String refreshToken
     ) {
 
-        AuthTokens tokens = authService.refresh(refeshToken);
+        AuthTokens tokens = authService.refresh(refreshToken);
 
         ResponseEntity.BodyBuilder response = ResponseEntity.ok();
         if (tokens.getRefreshToken() != null) {   // null ở khoảng ân hạn: giữ nguyên cookie hiện có
@@ -103,10 +101,6 @@ public class AuthController {
     // -------------------------private methods--------------------------------
 
     private AuthResponse toResponse(AuthTokens tokens) {
-
-        log.info("Access token: {}", tokens.getAccessToken());
-        log.info("Access expires in: {}", tokens.getAccessExpiresInSeconds());
-        log.info("Refresh token: {}", tokens.getRefreshToken());
 
         return AuthResponse.builder()
                 .authenticated(true)

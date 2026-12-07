@@ -4,6 +4,7 @@ import com.example.mymangaapp.mymangaapp.enums.MangaStatus;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import lombok.*;
 import lombok.experimental.FieldDefaults;
@@ -23,7 +24,7 @@ public class MangaCreationRequest {
     * - Not Null: cho object
     * */
 
-    @NotBlank
+    @NotBlank(message = "FIELD_VALUE_INVALID")
     @Size(max = 200, message = "MANGA_NAME_INVALID")
     String name;
 
@@ -38,11 +39,11 @@ public class MangaCreationRequest {
 
     // khi tạo manga, có thể hay không kèm theo những nhóm tham gia dịch
     // ko có thì mặc định trong service luôn có nhóm của ng đang tạo truyện
-    Set<String> transGroups;
+    Set<@NotBlank(message = "FIELD_VALUE_INVALID") String> transGroups;
 
     // Not blank dùng cho string, còn notempty dùng cho collection, set, list
     @NotEmpty(message = "CATEGORIES_REQUIRED")
-    Set<Long> categoryIds;
+    Set<@NotNull(message = "FIELD_VALUE_INVALID") @Positive(message = "FIELD_VALUE_INVALID") Long> categoryIds;
 
     @NotNull(message = "MANGA_STATUS_REQUIRED")
     MangaStatus status;

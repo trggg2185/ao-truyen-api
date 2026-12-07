@@ -1,8 +1,13 @@
 package com.example.mymangaapp.mymangaapp.controller;
 
 import com.example.mymangaapp.mymangaapp.annotation.RateLimit;
+import jakarta.servlet.http.HttpServletRequest;
+import com.example.mymangaapp.mymangaapp.utils.HttpUtils;
+import com.example.mymangaapp.mymangaapp.security.utils.SecurityUtils;
+import com.example.mymangaapp.mymangaapp.service.ChapterViewService;
 import com.example.mymangaapp.mymangaapp.enums.LimitType;
 import com.example.mymangaapp.mymangaapp.dto.chapter.request.ChapterRequest;
+import com.example.mymangaapp.mymangaapp.dto.chapter.request.ChapterUpdateRequest;
 import com.example.mymangaapp.mymangaapp.dto.common.ApiResponse;
 import com.example.mymangaapp.mymangaapp.dto.chapter.response.ChapterResponse;
 import com.example.mymangaapp.mymangaapp.dto.chapter.response.ChapterSummaryResponse;
@@ -23,6 +28,7 @@ import org.springframework.web.bind.annotation.*;
 public class ChapterController {
 
     ChapterService chapterService;
+    ChapterViewService chapterViewService;
 
 
     // ------------------endpoints dành cho translator hoặc admin nhưng vẫn phải là thành viên của nhóm mới được------------------------//
@@ -43,6 +49,30 @@ public class ChapterController {
 
     // Mặc dù tên hàm là xoá theo id chapter nhưng ko phải nhóm nào cũng xoá đc
     // chỉ có chapter thuộc về manga của nhóm đó mới xoá đc nhé
+    @PatchMapping("/mangas/{mangaId}/chapters/{chapterId}")
+    @RateLimit(capacity = 10, limitType = LimitType.USER_ID)
+    public ApiResponse<ChapterResponse> updateChapter(
+            @PathVariable String mangaId, @PathVariable String chapterId,
+            @RequestBody @Valid ChapterUpdateRequest request
+    ) {
+        return ApiResponse.<ChapterResponse>builder()
+                .result(chapterService.updateChapter(mangaId, chapterId, request))
+                .build();
+    }
+
+    @GetMapping("/mangas/{mangaId}/chapters/{chapterId}")
+    @RateLimit(capacity = 60)
+    public ApiResponse<ChapterResponse> getChapter(@PathVariable String mangaId, @PathVariable String chapterId,
+                                                    HttpServletRequest request) {
+        ChapterResponse chapter = chapterService.getChapter(mangaId, chapterId);
+        chapterViewService.incrementView(chapterId,
+                SecurityUtils.findCurrentUserId().orElse(null),
+                HttpUtils.getClientIp(request));
+        return ApiResponse.<ChapterResponse>builder()
+                .result(chapter)
+                .build();
+    }
+
     @DeleteMapping("/mangas/{mangaId}/chapters/{chapterId}")
     @RateLimit(capacity = 10, limitType = LimitType.USER_ID)
     public ApiResponse<DeleteChapterResponse> deleteChapterById(

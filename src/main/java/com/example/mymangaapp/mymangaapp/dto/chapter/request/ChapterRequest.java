@@ -24,5 +24,5 @@ public class ChapterRequest {
     // các ảnh đã lưu ở trên r2 ở thư mục tmp
     @NotEmpty(message = "PAGE_URLS_REQUIRED")
     @Size(max = 150, message = "PAGE_URLS_SIZE_INVALID")
-    List<String> pageUrls;
+    List<@NotBlank(message = "FILE_INVALID") String> pageUrls;
 }

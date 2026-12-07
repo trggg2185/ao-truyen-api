@@ -1,6 +1,7 @@
 package com.example.mymangaapp.mymangaapp.security.utils;
 
 import java.text.ParseException;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -16,8 +17,6 @@ import org.springframework.stereotype.Component;
 import org.springframework.util.CollectionUtils;
 
 import com.example.mymangaapp.mymangaapp.entity.User;
-import com.example.mymangaapp.mymangaapp.exception.AppException;
-import com.example.mymangaapp.mymangaapp.exception.ResponseCode;
 import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
@@ -71,7 +70,7 @@ public class JwtUtils {
 
         JWSObject jwsObject = new JWSObject(header, payload);
         try {
-            jwsObject.sign(new MACSigner(signerKey.getBytes()));
+            jwsObject.sign(new MACSigner(signerKey.getBytes(StandardCharsets.UTF_8)));
             return jwsObject.serialize();
         } catch (JOSEException e) {
             log.error("Không thể tạo access token do JOSEException!", e);
@@ -80,51 +79,29 @@ public class JwtUtils {
         
     }
 
-    // Lấy các claims từ token
-    public JWTClaimsSet getClaimsSet(String token) {
-       try {
-            SignedJWT signedJWT = SignedJWT.parse(token);
-
-            return signedJWT.getJWTClaimsSet();
-       } catch (ParseException e) {
-            throw new AppException(ResponseCode.UNAUTHENTICATED);
-       }
+    public JWTClaimsSet verifiedClaims(String token) {
+        JWTClaimsSet claims = signedClaims(token);
+        return claims != null && !invalidatedTokenService.isTokenInvalidated(claims.getJWTID())
+                ? claims : null;
     }
 
-    // Lấy user id từ token
-    public String extractUserId(String token) {
-        return getClaimsSet(token).getSubject();
-    }
-
-    // Lấy jwt id từ token
-    public String extractJwtId(String token) {
-        return getClaimsSet(token).getJWTID();
-    }
-
-    // Lấy thời gian hết hạn từ token
-    public Date extractExpirationTime(String token) {
-        return getClaimsSet(token).getExpirationTime();
-    }
- 
-    public boolean verifyToken(String token) {
+    public JWTClaimsSet signedClaims(String token) {
         try {
-            JWSVerifier verifier = new MACVerifier(signerKey.getBytes());
+            JWSVerifier verifier = new MACVerifier(signerKey.getBytes(StandardCharsets.UTF_8));
         
             SignedJWT signedJWT = SignedJWT.parse(token);
 
-            // Check token bị vô hiệu hoá trong redis không
-            if (invalidatedTokenService.isTokenInvalidated(signedJWT.getJWTClaimsSet().getJWTID())) {
-                log.error("Token đã bị vô hiệu hoá!");
-                return false;
+            if (!JWSAlgorithm.HS512.equals(signedJWT.getHeader().getAlgorithm()) || !signedJWT.verify(verifier)) {
+                return null;
             }
-
-            Date exprirationTime = signedJWT.getJWTClaimsSet().getExpirationTime();
-
-            return signedJWT.verify(verifier) && exprirationTime.after(new Date());
-
+            JWTClaimsSet claims = signedJWT.getJWTClaimsSet();
+            return "trg2k5.com".equals(claims.getIssuer())
+                    && StringUtils.hasText(claims.getSubject())
+                    && StringUtils.hasText(claims.getJWTID())
+                    && claims.getExpirationTime() != null
+                    && claims.getExpirationTime().after(new Date()) ? claims : null;
         } catch (JOSEException | ParseException e) {
-            log.error("Xác thực token thất bại! Hoặc token không hợp lệ");
-            return false;
+            return null;
         }
     }
 

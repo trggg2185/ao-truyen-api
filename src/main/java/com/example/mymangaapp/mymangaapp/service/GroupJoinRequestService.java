@@ -8,6 +8,9 @@ import com.example.mymangaapp.mymangaapp.entity.TransGroup;
 import com.example.mymangaapp.mymangaapp.entity.User;
 import com.example.mymangaapp.mymangaapp.enums.GroupJoinRequestStatus;
 import com.example.mymangaapp.mymangaapp.enums.TransGroupStatus;
+import com.example.mymangaapp.mymangaapp.enums.UserStatus;
+import com.example.mymangaapp.mymangaapp.security.service.CustomUserDetailsService;
+import org.springframework.transaction.annotation.Isolation;
 import com.example.mymangaapp.mymangaapp.exception.AppException;
 import com.example.mymangaapp.mymangaapp.exception.ResponseCode;
 import com.example.mymangaapp.mymangaapp.mapper.GroupJoinRequestMapper;
@@ -19,7 +22,6 @@ import com.example.mymangaapp.mymangaapp.security.utils.SecurityUtils;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.lang.NonNull;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
@@ -30,11 +32,11 @@ import java.util.List;
 @Service
 @RequiredArgsConstructor
 @FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
-@Slf4j
 @Transactional(readOnly = true)
 public class GroupJoinRequestService {
 
     RoleRepository roleRepository;
+    CustomUserDetailsService authUsers;
     UserRepository userRepository;
     TransGroupRepository transGroupRepository;
     GroupJoinRequestRepository groupJoinRequestRepository;
@@ -42,13 +44,13 @@ public class GroupJoinRequestService {
 
     // ---------------------------------------chức năng cho user đã đăng nhập ---------------------------------------//
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public JoinRequestResponse requestJoinGroup(@NonNull String groupId) {
         String currentUserId = SecurityUtils.getCurrentUserId();
 
-        User user = userRepository
-                .findWithGroupById(currentUserId)
-                .orElseThrow(() -> new AppException(ResponseCode.USER_NOT_FOUND));
+        TransGroup transGroup = lockApprovedGroup(groupId);
+        User user = lockUser(currentUserId);
+        requireActive(user);
 
         if (groupJoinRequestRepository.existsByTransGroupIdAndUserIdAndStatus(groupId, user.getId(), GroupJoinRequestStatus.PENDING)) {
             throw new AppException(ResponseCode.TRANSGROUP_JOIN_REQUEST_ALREADY_EXISTED);
@@ -57,10 +59,6 @@ public class GroupJoinRequestService {
         if (user.getTransGroup() != null || transGroupRepository.existsByLeaderIdAndStatus(user.getId(), TransGroupStatus.APPROVED)) {
             throw new AppException(ResponseCode.USER_ALREADY_IN_GROUP);
         }
-
-        TransGroup transGroup = transGroupRepository
-                .findWithLeaderAndMembersByIdAndStatus(groupId, TransGroupStatus.APPROVED)
-                .orElseThrow(() -> new AppException(ResponseCode.TRANSGROUP_NOT_FOUND));
 
         GroupJoinRequest groupJoinRequest = GroupJoinRequest
                 .builder()
@@ -86,84 +84,81 @@ public class GroupJoinRequestService {
     }
 
     @PreAuthorize("@groupSec.isGroupLeader(#groupId)")
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public JoinRequestResponse approveJoinGroup(@NonNull String groupId, @NonNull String requestId) {
-        GroupJoinRequest groupJoinRequest = groupJoinRequestRepository
-                .findWithDetailsById(requestId)
-                .orElseThrow(() -> new AppException(ResponseCode.TRANSGROUP_JOIN_REQUEST_NOT_FOUND));
+        TransGroup group = lockApprovedGroup(groupId);
+        GroupJoinRequest request = lockPendingRequest(group, requestId);
+        User user = request.getUser();
+        requireActive(user);
 
-        TransGroup transGroup = groupJoinRequest.getTransGroup();
-        if (transGroup.getStatus().equals(TransGroupStatus.DELETED)) {
-            throw new AppException(ResponseCode.TRANSGROUP_ALREADY_DELETED);
-        }
-
-        User user = groupJoinRequest.getUser();
-
-        if (!transGroup.getId().equals(groupId)) {
-            throw new AppException(ResponseCode.UNAUTHORIZED);
-        }
-
-        if (user.getTransGroup() != null) {
+        if (user.getTransGroup() != null
+                || transGroupRepository.existsByLeaderIdAndStatus(user.getId(), TransGroupStatus.APPROVED)) {
             throw new AppException(ResponseCode.USER_ALREADY_IN_GROUP);
         }
 
-        if (!groupJoinRequest.getStatus().equals(GroupJoinRequestStatus.PENDING)) {
-            throw new AppException(ResponseCode.TRANSGROUP_JOIN_REQUEST_STATUS_INVALID);
-        }
-
-        Role translatorRole = roleRepository
-                .findById(RoleConstants.TRANSLATOR)
+        Role translator = roleRepository.findById(RoleConstants.TRANSLATOR)
                 .orElseThrow(() -> new AppException(ResponseCode.ROLE_NOT_FOUND));
+        user.setTransGroup(group);
+        user.getRoles().add(translator);
+        authUsers.evict(user.getId());
 
-        GroupJoinRequest approvedRequest = groupJoinRequestRepository
-                .findByTransGroupIdAndUserIdAndStatus(
-                        transGroup.getId(),
-                        user.getId(),
-                        GroupJoinRequestStatus.APPROVED
-                )
-                .orElse(null);
-
-        user.setTransGroup(transGroup);
-        user.getRoles().add(translatorRole);
-        transGroup.getMembers().add(user);
-
-        userRepository.save(user);
-        transGroupRepository.save(transGroup);
-
-        if (approvedRequest != null) {
-            groupJoinRequestRepository.delete(groupJoinRequest);
-            return groupJoinRequestMapper.toJoinRequestResponse(approvedRequest);
+        var previousApproval = groupJoinRequestRepository.findByTransGroupIdAndUserIdAndStatus(
+                groupId, user.getId(), GroupJoinRequestStatus.APPROVED);
+        if (previousApproval.isEmpty()) {
+            request.setStatus(GroupJoinRequestStatus.APPROVED);
         }
-
-        groupJoinRequest.setStatus(GroupJoinRequestStatus.APPROVED);
-
-        return groupJoinRequestMapper.toJoinRequestResponse(
-                groupJoinRequestRepository.save(groupJoinRequest)
-        );
+        groupJoinRequestRepository.deletePendingByUserId(user.getId());
+        return groupJoinRequestMapper.toJoinRequestResponse(previousApproval.orElse(request));
     }
 
     @PreAuthorize("@groupSec.isGroupLeader(#groupId)")
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public JoinRequestResponse rejectJoinGroup(@NonNull String groupId, @NonNull String requestId) {
-        GroupJoinRequest groupJoinRequest = groupJoinRequestRepository
-                .findWithDetailsById(requestId)
-                .orElseThrow(() -> new AppException(ResponseCode.TRANSGROUP_JOIN_REQUEST_NOT_FOUND));
+        TransGroup group = lockApprovedGroup(groupId);
+        GroupJoinRequest request = lockPendingRequest(group, requestId);
+        groupJoinRequestRepository.findByTransGroupIdAndUserIdAndStatus(
+                groupId, request.getUser().getId(), GroupJoinRequestStatus.REJECTED)
+                .ifPresent(previous -> {
+                    groupJoinRequestRepository.delete(previous);
+                    groupJoinRequestRepository.flush();
+                });
 
-        TransGroup transGroup = groupJoinRequest.getTransGroup();
-
-        if (!transGroup.getId().equals(groupId)) {
-            throw new AppException(ResponseCode.UNAUTHORIZED);
-        }
-
-        if (!groupJoinRequest.getStatus().equals(GroupJoinRequestStatus.PENDING)) {
-            throw new AppException(ResponseCode.TRANSGROUP_JOIN_REQUEST_STATUS_INVALID);
-        }
-
-        groupJoinRequest.setStatus(GroupJoinRequestStatus.REJECTED);
-
-        return groupJoinRequestMapper.toJoinRequestResponse(
-                groupJoinRequestRepository.save(groupJoinRequest)
-        );
+        request.setStatus(GroupJoinRequestStatus.REJECTED);
+        return groupJoinRequestMapper.toJoinRequestResponse(request);
     }
 
+    private TransGroup lockApprovedGroup(String groupId) {
+        TransGroup group = transGroupRepository.findByIdForUpdate(groupId)
+                .orElseThrow(() -> new AppException(ResponseCode.TRANSGROUP_NOT_FOUND));
+        if (group.getStatus() != TransGroupStatus.APPROVED) {
+            throw new AppException(ResponseCode.TRANSGROUP_ALREADY_DELETED);
+        }
+        return group;
+    }
+
+    private GroupJoinRequest lockPendingRequest(TransGroup group, String requestId) {
+        if (!group.getLeader().getId().equals(SecurityUtils.getCurrentUserId())) {
+            throw new AppException(ResponseCode.UNAUTHORIZED);
+        }
+        String userId = groupJoinRequestRepository.findApplicantId(requestId, group.getId())
+                .orElseThrow(() -> new AppException(ResponseCode.TRANSGROUP_JOIN_REQUEST_NOT_FOUND));
+        lockUser(userId);
+        GroupJoinRequest request = groupJoinRequestRepository.findWithDetailsById(requestId)
+                .orElseThrow(() -> new AppException(ResponseCode.TRANSGROUP_JOIN_REQUEST_NOT_FOUND));
+        if (request.getStatus() != GroupJoinRequestStatus.PENDING) {
+            throw new AppException(ResponseCode.TRANSGROUP_JOIN_REQUEST_STATUS_INVALID);
+        }
+        return request;
+    }
+
+    private User lockUser(String userId) {
+        return userRepository.findByIdForUpdate(userId)
+                .orElseThrow(() -> new AppException(ResponseCode.USER_NOT_FOUND));
+    }
+
+    private void requireActive(User user) {
+        if (user.getStatus() != UserStatus.ACTIVE) {
+            throw new AppException(ResponseCode.USER_BANNED);
+        }
+    }
 }

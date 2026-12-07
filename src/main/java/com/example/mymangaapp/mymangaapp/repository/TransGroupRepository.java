@@ -7,6 +7,8 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -16,25 +18,22 @@ import java.util.Optional;
 
 public interface TransGroupRepository extends JpaRepository<TransGroup, String> {
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT g FROM TransGroup g WHERE g.id = :id")
+    Optional<TransGroup> findByIdForUpdate(String id);
+
+    @Query("SELECT COUNT(g) > 0 FROM TransGroup g WHERE g.slug = :slug AND (:id IS NULL OR g.id <> :id)")
+    boolean isSlugTaken(String slug, String id);
+
     @EntityGraph(attributePaths = { "leader", "members" })
     Optional<TransGroup> findWithDetailsById(String id);
 
     @EntityGraph(attributePaths = { "leader", "members" })
     Optional<TransGroup> findWithDetailsBySlug(String slug);
 
-    @EntityGraph(attributePaths = { "leader", "leader.roles" })
-    Optional<TransGroup> findWithLeaderAndRolesById(String id);
-
-    @EntityGraph(attributePaths = { "members" })
-    Optional<TransGroup> findWithMembersById(String id);
-
-    // Hàm dùng cho luồng cập nhật / xin gia nhập nhóm dịch: fetch sẵn leader và members để tránh N+1 query
-    @EntityGraph(attributePaths = { "leader", "members" })
-    Optional<TransGroup> findWithLeaderAndMembersByIdAndStatus(String id, TransGroupStatus status);
-
-    Optional<TransGroup> findByLeaderIdAndStatus(String leaderId, TransGroupStatus status);
-
-    List<TransGroup> findAllByIdInAndStatus(Collection<String> id, TransGroupStatus status);
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT g FROM TransGroup g WHERE g.id IN :ids ORDER BY g.id")
+    List<TransGroup> lockAllById(Collection<String> ids);
 
     /*
      * DTO-based Projection cho danh sách nhóm dịch có phân trang (dùng cho cả GET /transgroups
@@ -84,9 +83,10 @@ public interface TransGroupRepository extends JpaRepository<TransGroup, String> 
             @Param("leaderId") String leaderId,
             @Param("status") TransGroupStatus status);
 
-    boolean existsByIdAndLeaderId(String id, String leaderId);
+    boolean existsByIdAndStatus(String id, TransGroupStatus status);
 
-    boolean existsByLeaderId(String leaderId);
+    boolean existsByIdAndLeaderIdAndStatus(String id, String leaderId, TransGroupStatus status);
+
 
     boolean existsByLeaderIdAndStatus(String leaderId, TransGroupStatus status);
 

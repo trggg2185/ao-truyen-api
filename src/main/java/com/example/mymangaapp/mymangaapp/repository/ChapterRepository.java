@@ -1,6 +1,8 @@
 package com.example.mymangaapp.mymangaapp.repository;
 
 import com.example.mymangaapp.mymangaapp.dto.chapter.response.ChapterSummaryResponse;
+import java.util.List;
+import com.example.mymangaapp.mymangaapp.dto.chapter.response.ChapterResponse;
 import com.example.mymangaapp.mymangaapp.entity.Chapter;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -13,6 +15,33 @@ import org.springframework.lang.NonNull;
 import java.util.Optional;
 
 public interface ChapterRepository extends JpaRepository<Chapter, String> {
+
+    Optional<Chapter> findByIdAndMangaId(String id, String mangaId);
+
+    Optional<Chapter> findFirstByMangaIdOrderByCreatedAtDescIdDesc(String mangaId);
+
+    boolean existsByIdAndMangaId(String id, String mangaId);
+
+    @Query("""
+            SELECT new com.example.mymangaapp.mymangaapp.dto.chapter.response.ChapterResponse(
+                c.id, c.manga.name, c.chapterIndex, c.title, c.views, c.updatedAt
+            )
+            FROM Chapter c WHERE c.id = :id AND c.manga.id = :mangaId
+    """)
+    Optional<ChapterResponse> findResponse(String id, String mangaId);
+
+    @Query("""
+            SELECT c.id FROM Chapter c WHERE c.manga.id = :mangaId AND c.chapterIndex < :chapterIndex
+            ORDER BY c.chapterIndex DESC
+    """)
+    List<String> findPreviousIds(String mangaId, int chapterIndex, Pageable pageable);
+
+    @Query("""
+            SELECT c.id FROM Chapter c WHERE c.manga.id = :mangaId AND c.chapterIndex > :chapterIndex
+            ORDER BY c.chapterIndex ASC
+    """)
+    List<String> findNextIds(String mangaId, int chapterIndex, Pageable pageable);
+
 
     @EntityGraph(attributePaths = { "manga" })
     @NonNull

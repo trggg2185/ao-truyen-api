@@ -16,7 +16,7 @@ public final class UsernameGenerator {
             throw new AppException(ResponseCode.EMAIL_INVALID);
         }
 
-        return email.substring(0, atIndex);
+        return email.substring(0, Math.min(atIndex, 50));
     }
 
 }

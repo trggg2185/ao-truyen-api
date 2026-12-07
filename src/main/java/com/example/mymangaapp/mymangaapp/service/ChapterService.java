@@ -1,8 +1,10 @@
 package com.example.mymangaapp.mymangaapp.service;
 
 import com.example.mymangaapp.mymangaapp.dto.chapter.request.ChapterRequest;
+import com.example.mymangaapp.mymangaapp.dto.chapter.request.ChapterUpdateRequest;
 import com.example.mymangaapp.mymangaapp.dto.chapter.response.ChapterResponse;
 import com.example.mymangaapp.mymangaapp.dto.chapter.response.ChapterSummaryResponse;
+import com.example.mymangaapp.mymangaapp.dto.chapter.response.PageResponse;
 import com.example.mymangaapp.mymangaapp.dto.common.PaginatedResponse;
 import com.example.mymangaapp.mymangaapp.entity.Chapter;
 import com.example.mymangaapp.mymangaapp.entity.Manga;
@@ -12,149 +14,172 @@ import com.example.mymangaapp.mymangaapp.exception.ResponseCode;
 import com.example.mymangaapp.mymangaapp.mapper.ChapterMapper;
 import com.example.mymangaapp.mymangaapp.repository.ChapterRepository;
 import com.example.mymangaapp.mymangaapp.repository.MangaRepository;
-import com.example.mymangaapp.mymangaapp.service.storage.ImageProcessor;
 import com.example.mymangaapp.mymangaapp.service.storage.StorageCleanup;
 import com.example.mymangaapp.mymangaapp.service.storage.StorageService;
 import com.example.mymangaapp.mymangaapp.utils.PaginationUtils;
 import com.example.mymangaapp.mymangaapp.utils.StorageKeysUtils;
-import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
-import lombok.experimental.FieldDefaults;
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.data.domain.Pageable;
-import org.springframework.data.domain.Sort;
-import org.springframework.lang.NonNull;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 
 @Service
 @RequiredArgsConstructor
-@FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
-@Slf4j
 public class ChapterService {
 
-    ChapterRepository chapterRepository;
-    MangaRepository mangaRepository;
+    private final ChapterRepository chapterRepository;
+    private final MangaRepository mangaRepository;
+    private final ChapterMapper chapterMapper;
+    private final PageService pageService;
+    private final StorageService storageService;
+    private final StorageCleanup storageCleanup;
 
-    ChapterMapper chapterMapper;
-
-    PageService pageService;
-    StorageService storageService;
-
-    StorageCleanup storageCleanup;
-
-    // ------------------chức năng dành cho admin hoặc thành viên của các nhóm dịch truyện này------------------------//
-
-    @PreAuthorize("@chapterSec.canMofifyChapter(#mangaId)")
+    @PreAuthorize("@chapterSec.canModifyChapter(#mangaId)")
     @Transactional
-    public ChapterResponse createChapter(@NonNull String mangaId, @NonNull ChapterRequest request) {
-
-        Manga manga = mangaRepository
-                .findById(mangaId)
-                .orElseThrow(() -> new AppException(ResponseCode.MANGA_NOT_FOUND));
-
-        // Kiểm tra nhanh để báo lỗi sớm (không bắt buộc, chỉ để đỡ tốn một lần insert)
-        if (chapterRepository.existsByMangaIdAndChapterIndex(mangaId, request.getChapterIndex())) {
-            throw new AppException(ResponseCode.CHAPTER_INDEX_ALREADY_EXISTED);
-        }
-
-        // Insert chapter NGAY để DB chặn trùng index trước khi tốn công copy ảnh
+    public ChapterResponse createChapter(String mangaId, ChapterRequest request) {
+        Manga manga = lockManga(mangaId);
+        requireFreeIndex(mangaId, request.getChapterIndex());
         Chapter chapter = chapterMapper.toChapter(request);
         chapter.setManga(manga);
-        chapter = insertChapter(chapter);
-
-        // Tính toán destKeys cho các trang truyện
-        String prefix = StorageKeysUtils.chapterPrefix(mangaId, chapter.getId());
-        List<String> destKeys = new ArrayList<>(request.getPageUrls().size());
-        for (int i = 0; i < request.getPageUrls().size(); i++) {
-            destKeys.add(prefix + String.format("%03d", i + 1) + "." + ImageProcessor.OUTPUT_EXTENSION);
-        }
-
-        // Copy ảnh từ tmp/ sang vị trí chính thức
-        List<String> pageUrls = storageService.promoteTmpFiles(request.getPageUrls(), destKeys);
-
-        // Tạo pages
-        List<Page> pages = pageService.createPages(chapter, pageUrls);
-        chapter.getPages().addAll(pages);
-
-        // Set cho manga này có chương mới
-        // Dù cho sau này chương này có cập nhật các ảnh thì cũng ko đc nằm bảng mới cập nhật
+        chapterRepository.saveAndFlush(chapter);
+        replacePages(chapter, request.getPageUrls());
         manga.setLatestChapterAt(chapter.getCreatedAt());
         manga.setLatestChapterIndex(chapter.getChapterIndex());
-
-        log.info("Đã tạo chapter {} (index {}) với {} trang cho manga {}",
-                chapter.getId(), chapter.getChapterIndex(), pages.size(), mangaId);
-
-        return chapterMapper.toChapterResponse(chapter);
+        return withNavigation(mangaId, chapterMapper.toChapterResponse(chapter));
     }
 
-    @PreAuthorize("@chapterSec.canMofifyChapter(#mangaId)")
+    @PreAuthorize("@chapterSec.canModifyChapter(#mangaId)")
     @Transactional
-    public void deleteChapterById(@NonNull String mangaId, @NonNull String chapterId) {
+    public ChapterResponse updateChapter(String mangaId, String chapterId, ChapterUpdateRequest request) {
+        Manga manga = lockManga(mangaId);
+        Chapter chapter = findChapter(mangaId, chapterId);
 
-        Chapter chapter = chapterRepository
-                .findById(chapterId)
-                .orElseThrow(() -> new AppException(ResponseCode.CHAPTER_NOT_FOUND));
-
-        // Check chapter có thuộc về manga này ko
-        Manga manga = chapter.getManga();
-        if (!manga.getId().equals(mangaId)) {
-            throw new AppException(ResponseCode.UNAUTHORIZED);
+        Integer index = request.getChapterIndex();
+        if (index != null && !index.equals(chapter.getChapterIndex())) {
+            requireFreeIndex(mangaId, index);
+            chapter.setChapterIndex(index);
+            updateLatestChapter(manga);
+        }
+        if (request.getTitle() != null) {
+            chapter.setTitle(request.getTitle());
+        }
+        if (request.getPageUrls() != null) {
+            replacePages(chapter, request.getPageUrls());
+            chapter.setUpdatedAt(Instant.now());
         }
 
-        // Trừ số lượt xem của chương bị xoá khỏi tổng lượt xem (totalViews) của truyện (không để âm)
-        long chapterViews = chapter.getViews() != null ? chapter.getViews() : 0L;
-        long currentTotalViews = manga.getTotalViews() != null ? manga.getTotalViews() : 0L;
-        manga.setTotalViews(Math.max(0L, currentTotalViews - chapterViews));
+        chapterRepository.flush();
+        return withNavigation(mangaId, chapterMapper.toChapterResponse(chapter));
+    }
 
-        // xoá chapter có cascade và orphanremoval nên page thuộc
-        // về chapter cũng sẽ tự động xoá
+    @PreAuthorize("@chapterSec.canModifyChapter(#mangaId)")
+    @Transactional
+    public void deleteChapterById(String mangaId, String chapterId) {
+        Manga manga = lockManga(mangaId);
+        Chapter chapter = findChapter(mangaId, chapterId);
+        long chapterViews = chapter.getViews() == null ? 0 : chapter.getViews();
+        long mangaViews = manga.getTotalViews() == null ? 0 : manga.getTotalViews();
+        manga.setTotalViews(Math.max(0, mangaViews - chapterViews));
+
         chapterRepository.delete(chapter);
-
-        // Sau khi transaction commit xoá các chapter trong db thì xoá các files trong prefix trên r2
+        chapterRepository.flush();
+        updateLatestChapter(manga);
         storageCleanup.deletePrefixAfterCommit(StorageKeysUtils.chapterPrefix(mangaId, chapterId));
     }
 
+    @Transactional(readOnly = true)
+    public ChapterResponse getChapter(String mangaId, String chapterId) {
+        ChapterResponse response = chapterRepository.findResponse(chapterId, mangaId)
+                .orElseThrow(() -> new AppException(ResponseCode.CHAPTER_NOT_FOUND));
+        response.setPageUrls(pageService.getAllPagesByChapterId(chapterId, "pageNumber")
+                .stream().map(PageResponse::getImageUrl).toList());
+        return withNavigation(mangaId, response);
+    }
 
-    // ------------------------------------chức năng public (cho khách)-----------------------------------------//
-
-    // user thì ai cx vào manga bất kỳ và đều đọc đc các chapters
-    // ==> để public method này
     @Transactional(readOnly = true)
     public PaginatedResponse<ChapterSummaryResponse> getAllChaptersByMangaId(
-            @NonNull String mangaId, int page,
-            int size, @NonNull String sortBy
-    ) {
-
+            String mangaId, int page, int size, String sortBy) {
         if (!mangaRepository.existsById(mangaId)) {
             throw new AppException(ResponseCode.MANGA_NOT_FOUND);
         }
-
-        Pageable pageable = PaginationUtils.createPageable(page, size, sortBy, Sort.Direction.DESC);
-
-        org.springframework.data.domain.Page<ChapterSummaryResponse> dtoPage = chapterRepository
-                .findSummariesByMangaId(mangaId, pageable);
-
-        return PaginatedResponse.of(dtoPage);
+        var pageable = PaginationUtils.createPageable(page, size, sortBy,
+                "chapterIndex", "createdAt", "updatedAt", "views");
+        return PaginatedResponse.of(chapterRepository.findSummariesByMangaId(mangaId, pageable));
     }
 
+    private Manga lockManga(String mangaId) {
+        return mangaRepository.findForUpdateById(mangaId)
+                .orElseThrow(() -> new AppException(ResponseCode.MANGA_NOT_FOUND));
+    }
 
-    // -----------------------------------------private method----------------------------------------------------//
+    private Chapter findChapter(String mangaId, String chapterId) {
+        return chapterRepository.findByIdAndMangaId(chapterId, mangaId)
+                .orElseThrow(() -> new AppException(ResponseCode.CHAPTER_NOT_FOUND));
+    }
 
-
-    // tạo chương và lưu xuống db luôn để lấy id cho các pages
-    private Chapter insertChapter(Chapter chapter) {
-        try {
-            return chapterRepository.saveAndFlush(chapter);   // flush => INSERT chạy ngay
-        } catch (DataIntegrityViolationException e) {
-            // hai request cùng đăng một chapterIndex, unique (manga_id, chapter_index) chặn lại
+    private void requireFreeIndex(String mangaId, int index) {
+        if (chapterRepository.existsByMangaIdAndChapterIndex(mangaId, index)) {
             throw new AppException(ResponseCode.CHAPTER_INDEX_ALREADY_EXISTED);
         }
     }
 
+    private void updateLatestChapter(Manga manga) {
+        Chapter latest = chapterRepository.findFirstByMangaIdOrderByCreatedAtDescIdDesc(manga.getId()).orElse(null);
+        manga.setLatestChapterAt(latest == null ? null : latest.getCreatedAt());
+        manga.setLatestChapterIndex(latest == null ? null : latest.getChapterIndex());
+    }
+
+    private ChapterResponse withNavigation(String mangaId, ChapterResponse chapter) {
+        var one = PageRequest.of(0, 1);
+        chapter.setPrevChapterId(chapterRepository.findPreviousIds(mangaId, chapter.getChapterIndex(), one)
+                .stream().findFirst().orElse(null));
+        chapter.setNextChapterId(chapterRepository.findNextIds(mangaId, chapter.getChapterIndex(), one)
+                .stream().findFirst().orElse(null));
+        return chapter;
+    }
+
+    private void replacePages(Chapter chapter, List<String> urls) {
+        List<Page> pages = chapter.getPages();
+        var oldUrls = pages.stream().map(Page::getImageUrl).toList();
+        var existing = new HashSet<>(oldUrls);
+        var finalUrls = new ArrayList<>(urls);
+        var tempUrls = new ArrayList<String>();
+        var destKeys = new ArrayList<String>();
+        var replacementPositions = new ArrayList<Integer>();
+        String prefix = StorageKeysUtils.chapterPrefix(chapter.getManga().getId(), chapter.getId());
+
+        for (int i = 0; i < urls.size(); i++) {
+            String url = urls.get(i);
+            if (!existing.contains(url)) {
+                tempUrls.add(url);
+                destKeys.add(prefix + StorageKeysUtils.newFileName());
+                replacementPositions.add(i);
+            }
+        }
+        if (!tempUrls.isEmpty()) {
+            List<String> promoted = storageService.promoteTmpFiles(tempUrls, destKeys);
+            for (int i = 0; i < promoted.size(); i++) {
+                finalUrls.set(replacementPositions.get(i), promoted.get(i));
+            }
+        }
+
+        // Preserve the page-number rows to avoid transient unique-key collisions during a reorder.
+        int retained = Math.min(pages.size(), finalUrls.size());
+        for (int i = 0; i < retained; i++) {
+            pages.get(i).setImageUrl(finalUrls.get(i));
+        }
+        pages.subList(retained, pages.size()).clear();
+        for (int i = retained; i < finalUrls.size(); i++) {
+            pages.add(Page.builder().chapter(chapter).pageNumber(i + 1).imageUrl(finalUrls.get(i)).build());
+        }
+
+        existing.removeAll(finalUrls);
+        if (!existing.isEmpty()) storageService.deleteReplacedAfterCommit(existing, prefix);
+    }
 }

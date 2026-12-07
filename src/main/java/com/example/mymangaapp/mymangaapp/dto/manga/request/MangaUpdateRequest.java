@@ -2,6 +2,10 @@ package com.example.mymangaapp.mymangaapp.dto.manga.request;
 
 import com.example.mymangaapp.mymangaapp.enums.MangaStatus;
 import jakarta.validation.constraints.Size;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Positive;
 import lombok.*;
 import lombok.experimental.FieldDefaults;
 
@@ -15,6 +19,7 @@ import java.util.Set;
 public class MangaUpdateRequest {
 
     @Size(max = 200, message = "MANGA_NAME_INVALID")
+    @Pattern(regexp = "(?s).*\\S.*", message = "MANGA_NAME_INVALID")
     String name;
 
     @Size(max = 255, message = "AUTHORS_NAME_INVALID")
@@ -25,10 +30,11 @@ public class MangaUpdateRequest {
 
     // chỉ chứa các mảng nhóm đã thêm, ko ghi đè lên các nhóm cũ
     // xoá nhóm dịch thì trong endpoints khác
-    Set<String> addTransGroups;
+    Set<@NotBlank(message = "FIELD_VALUE_INVALID") String> addTransGroups;
 
     // Not blank dùng cho string, còn notempty dùng cho collection, set, list
-    Set<Long> categoryIds;
+    @Size(min = 1, message = "CATEGORIES_REQUIRED")
+    Set<@NotNull(message = "FIELD_VALUE_INVALID") @Positive(message = "FIELD_VALUE_INVALID") Long> categoryIds;
 
     MangaStatus status;
 

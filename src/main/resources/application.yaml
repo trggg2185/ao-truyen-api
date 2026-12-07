@@ -1,16 +1,24 @@
 server:
     port: 8080
+    forward-headers-strategy: ${FORWARD_HEADERS_STRATEGY:none}
+    tomcat:
+        remoteip:
+            internal-proxies: '${TRUSTED_PROXY_IP_REGEX:(?!)}'
     servlet:
         context-path: /mymangaapp
 
 spring:
+    autoconfigure:
+        exclude: org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration
     application:
         name: mymangaapp
     datasource:
         url: ${DB_URL}
         driver-class-name: "com.mysql.cj.jdbc.Driver"
-        username: root
+        username: ${DB_USERNAME:root}
         password: ${DB_PASSWORD}
+    flyway:
+        enabled: false
     jpa:
         hibernate:
             ddl-auto: update
@@ -22,6 +30,8 @@ spring:
             max-request-size: 300MB
     data:
         redis:
+            repositories:
+                enabled: false
             host: ${REDIS_HOST:localhost}
             port: ${REDIS_PORT:6379}
             password: ${REDIS_PASSWORD:}
@@ -49,7 +59,7 @@ app:
         admin:
             email: ${ADMIN_EMAIL}
     cors:
-        allowed-origins: "http://localhost:5173, http://127.0.0.1:5173"
+        allowed-origins: "${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173}"
     auth:
         google:
             client-id: ${GOOGLE_CLIENT_ID}

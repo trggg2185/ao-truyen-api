@@ -17,7 +17,8 @@ import lombok.experimental.FieldDefaults;
 import lombok.experimental.NonFinal;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.dao.DataIntegrityViolationException;
 
 import java.util.HashSet;
 import java.util.Optional;
@@ -32,13 +33,23 @@ public class SocialAccountService {
     UserRepository userRepository;
     UserIdentityRepository identityRepository;
     RoleRepository roleRepository;
+    TransactionTemplate transactions;
 
     @Value("${app.init.admin.email}")
     @NonFinal
     String adminEmail;
 
-    @Transactional
     public String findOrCreateUserId(ExternalIdentity externalIdentity) {
+        for (int attempt = 0; ; attempt++) {
+            try {
+                return transactions.execute(status -> findOrCreate(externalIdentity));
+            } catch (DataIntegrityViolationException e) {
+                if (attempt == 2) throw e;
+            }
+        }
+    }
+
+    private String findOrCreate(ExternalIdentity externalIdentity) {
 
         Optional<String> userIdOpt = identityRepository
                 .findUserId(externalIdentity.getProvider(), externalIdentity.getProviderUserId());
@@ -69,22 +80,22 @@ public class SocialAccountService {
             throw new AppException(ResponseCode.EMAIL_USED_BY_ANOTHER_LOGIN_METHOD);
         }
 
-        String roleName = email.equals(adminEmail) ? RoleConstants.ADMIN : RoleConstants.USER;
+        String roleName = email.equalsIgnoreCase(adminEmail) ? RoleConstants.ADMIN : RoleConstants.USER;
 
         Role role = roleRepository.findById(roleName)
                 .orElseThrow(() -> new AppException(ResponseCode.ROLE_NOT_FOUND));
 
         String baseUsername = UsernameGenerator.fromEmail(email);
-        StringBuilder username = new StringBuilder(baseUsername);
-        // check xem có user nào trùng tên ko, nếu có cộng thêm 4 ký tự từ random uuid
-        while (userRepository.existsByUsername(username.toString())) {
-            username.append("_").append(UUID.randomUUID().toString(), 0, 4);
+        String username = baseUsername;
+        while (userRepository.existsByUsername(username)) {
+            username = baseUsername.substring(0, Math.min(baseUsername.length(), 41))
+                    + "_" + UUID.randomUUID().toString().substring(0, 8);
         }
 
         User user = User.builder()
-                .username(username.toString())
+                .username(username)
                 .email(email)
-                .displayName(username.toString()) // đăng nhập bằng google thì set display name là username luôn (user có thể sửa)
+                .displayName(username) // đăng nhập bằng google thì set display name là username luôn (user có thể sửa)
                 .avatar(externalIdentity.getAvatarUrl()) // lấy đg link avatar của google, ko tốn băng thông của mình
                 .roles(new HashSet<>(Set.of(role)))
                 .build();

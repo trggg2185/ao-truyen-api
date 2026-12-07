@@ -10,28 +10,24 @@ import org.springframework.boot.ApplicationRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
-import lombok.AccessLevel;
-import lombok.RequiredArgsConstructor;
-import lombok.experimental.FieldDefaults;
+import org.springframework.transaction.support.TransactionTemplate;
 import lombok.extern.slf4j.Slf4j;
 
 @Configuration
 @Slf4j
-@RequiredArgsConstructor
-@FieldDefaults(level = AccessLevel.PRIVATE)
 public class InitApplicationConfig {
 
     @Bean
     ApplicationRunner applicationRunner(
-            UserRepository userRepository,
             RoleRepository roleRepository,
             PermissionRepository permissionRepository,
             CategoryRepository categoryRepository,
-            TransGroupRepository transGroupRepository,
-            SequenceCounterRepository sequenceCounterRepository
+            SequenceCounterRepository sequenceCounterRepository,
+            TransactionTemplate transactions
     ) {
-        return args -> {
-            log.info(".....................Init application starts....................");
+        return args -> transactions.executeWithoutResult(status -> {
+            sequenceCounterRepository.ensureExists(SequenceCounterConstants.MANGA);
+            sequenceCounterRepository.ensureExists(SequenceCounterConstants.TRANSGROUP);
 
             Permission createPost = permissionRepository
                     .findById("CREATE_POST")
@@ -54,25 +50,9 @@ public class InitApplicationConfig {
                             .description("update manga permission")
                             .build()));
 
-            if (roleRepository.count() == 0) {
-                roleRepository.save(Role.builder()
-                        .name("ADMIN")
-                        .description("Role admin")
-                        .permissions(Set.of(createPost, createManga, updateManga))
-                        .build());
-
-                roleRepository.save(Role.builder()
-                        .name("USER")
-                        .description("Role user")
-                        .permissions(Set.of(createPost))
-                        .build());
-
-                roleRepository.save(Role.builder()
-                        .name("TRANSLATOR")
-                        .description("Role translator")
-                        .permissions(Set.of(createManga, updateManga))
-                        .build());
-            }
+            createRoleIfMissing(roleRepository, "ADMIN", Set.of(createPost, createManga, updateManga));
+            createRoleIfMissing(roleRepository, "USER", Set.of(createPost));
+            createRoleIfMissing(roleRepository, "TRANSLATOR", Set.of(createManga, updateManga));
 
             if (categoryRepository.count() == 0) {
                 List<Category> categories = List.of(
@@ -111,16 +91,13 @@ public class InitApplicationConfig {
                 log.info("Tạo các thể loại truyện mặc định thành công!");
             }
 
-            if (sequenceCounterRepository.count() == 0) {
-                List<SequenceCounter> scs = List.of(
-                        SequenceCounter.builder().name(SequenceCounterConstants.MANGA).nextValue(1L).build(),
-                        SequenceCounter.builder().name(SequenceCounterConstants.TRANSGROUP).nextValue(1L).build()
-                );
-                sequenceCounterRepository.saveAll(scs);
-            }
+        });
+    }
 
-            log.info(".........................Init application ends.......................");
-        };
+    private void createRoleIfMissing(RoleRepository roles, String name, Set<Permission> permissions) {
+        if (!roles.existsById(name)) {
+            roles.save(Role.builder().name(name).description("Role " + name).permissions(permissions).build());
+        }
     }
 
 }
