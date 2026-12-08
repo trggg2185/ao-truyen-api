@@ -14,6 +14,7 @@ public class TransGroupManagementResponse {
     String id;
     String name;
     String slug;
+    String avatar;
     Boolean canRemove; // nhóm dịch này có được phép xoá không
 
 }

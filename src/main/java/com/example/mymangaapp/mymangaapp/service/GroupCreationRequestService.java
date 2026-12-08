@@ -8,7 +8,9 @@ import com.example.mymangaapp.mymangaapp.entity.GroupCreationRequest;
 import com.example.mymangaapp.mymangaapp.entity.TransGroup;
 import com.example.mymangaapp.mymangaapp.entity.User;
 import com.example.mymangaapp.mymangaapp.enums.GroupCreationRequestStatus;
+import com.example.mymangaapp.mymangaapp.enums.NotificationType;
 import com.example.mymangaapp.mymangaapp.enums.TransGroupStatus;
+import com.example.mymangaapp.mymangaapp.event.NotificationEvent;
 import com.example.mymangaapp.mymangaapp.exception.AppException;
 import com.example.mymangaapp.mymangaapp.exception.ResponseCode;
 import com.example.mymangaapp.mymangaapp.mapper.GroupCreationRequestMapper;
@@ -21,6 +23,7 @@ import com.example.mymangaapp.mymangaapp.utils.PaginationUtils;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.lang.NonNull;
@@ -29,6 +32,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.annotation.Isolation;
 import com.example.mymangaapp.mymangaapp.enums.UserStatus;
 import com.example.mymangaapp.mymangaapp.repository.GroupJoinRequestRepository;
+
+import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
@@ -42,6 +47,7 @@ public class GroupCreationRequestService {
     GroupCreationRequestMapper groupCreationRequestMapper;
     TransGroupMapper transGroupMapper;
     TransGroupService transGroupService;
+    ApplicationEventPublisher eventPublisher;
 
     // -----------------------------chức năng dành cho user đã đăng nhập -------------------------------------
 
@@ -59,9 +65,19 @@ public class GroupCreationRequestService {
         GroupCreationRequest groupCreationRequest = groupCreationRequestMapper.toGroupCreationRequest(request);
         groupCreationRequest.setCreator(user);
 
-        return groupCreationRequestMapper.toCreationRequestResponse(
-                groupCreationRequestRepository.save(groupCreationRequest)
-        );
+        GroupCreationRequest saved = groupCreationRequestRepository.save(groupCreationRequest);
+        String displayName = user.getDisplayName() != null && !user.getDisplayName().isBlank()
+                ? user.getDisplayName() : user.getUsername();
+        eventPublisher.publishEvent(NotificationEvent.builder()
+                .type(NotificationType.GROUP_CREATION_REQUESTED)
+                .actorId(user.getId())
+                .title("Yêu cầu tạo nhóm dịch mới")
+                .message(displayName + " đã gửi đơn xin lập nhóm \"" + saved.getGroupName() + "\".")
+                .targetUrl("/admin/creation-requests")
+                .notifyAdmins(true)
+                .build());
+
+        return groupCreationRequestMapper.toCreationRequestResponse(saved);
     }
 
     @Transactional(readOnly = true)
@@ -103,6 +119,15 @@ public class GroupCreationRequestService {
 
         groupJoinRequestRepository.deletePendingByUserId(creator.getId());
 
+        eventPublisher.publishEvent(NotificationEvent.builder()
+                .type(NotificationType.GROUP_CREATION_APPROVED)
+                .actorId(reviewer.getId())
+                .title("Yêu cầu tạo nhóm đã được duyệt")
+                .message("Nhóm dịch \"" + createdGroup.getName() + "\" của bạn đã được phê duyệt.")
+                .targetUrl("/groups/" + createdGroup.getSlug())
+                .directRecipientIds(Set.of(creator.getId()))
+                .build());
+
         return transGroupMapper.toTransGroupResponse(createdGroup);
     }
 
@@ -117,9 +142,17 @@ public class GroupCreationRequestService {
         groupCreationRequest.setStatus(GroupCreationRequestStatus.REJECTD);
         groupCreationRequest.setReviewer(reviewer);
 
-        return groupCreationRequestMapper.toCreationRequestResponse(
-                groupCreationRequestRepository.save(groupCreationRequest)
-        );
+        GroupCreationRequest saved = groupCreationRequestRepository.save(groupCreationRequest);
+        eventPublisher.publishEvent(NotificationEvent.builder()
+                .type(NotificationType.GROUP_CREATION_REJECTED)
+                .actorId(reviewer.getId())
+                .title("Yêu cầu tạo nhóm bị từ chối")
+                .message("Đơn xin thành lập nhóm \"" + saved.getGroupName() + "\" chưa được phê duyệt.")
+                .targetUrl("/my/join-requests")
+                .directRecipientIds(Set.of(saved.getCreator().getId()))
+                .build());
+
+        return groupCreationRequestMapper.toCreationRequestResponse(saved);
     }
 
     private User lockUser(String userId) {

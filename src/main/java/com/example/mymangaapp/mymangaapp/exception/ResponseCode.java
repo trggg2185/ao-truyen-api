@@ -35,6 +35,8 @@ public enum ResponseCode {
             5 - Chapter
             6 - Category
             7 - File / Storage
+            8 - Comment
+            9 - Notification
 
         Thêm response mới: chỉ lấy số tiếp theo trong domain tương ứng và
         chèn vào cuối khối domain đó, KHÔNG sửa mã cũ.
@@ -114,6 +116,10 @@ public enum ResponseCode {
 
     CREDENTIAL_REQUIRED("3801", "Thông tin xác thực không được để trống!", HttpStatus.BAD_REQUEST),
 
+    // --- Comment ---
+    COMMENT_CONTENT_REQUIRED("3802", "Nội dung bình luận không được để trống!", HttpStatus.BAD_REQUEST),
+    COMMENT_CONTENT_INVALID("3803", "Nội dung bình luận có tối đa {max} ký tự!", HttpStatus.BAD_REQUEST),
+
 
     // =============================================== 4xxx - RESOURCE (NOT FOUND) =====================================
     // --- User ---
@@ -139,6 +145,12 @@ public enum ResponseCode {
 
     // --- SequenceCounter ----
     SEQUENCE_COUNTER_NOT_FOUND("4701", "Bộ đếm không tồn tại", HttpStatus.NOT_FOUND),
+
+    // --- Comment ---
+    COMMENT_NOT_FOUND("4801", "Bình luận không tồn tại!", HttpStatus.NOT_FOUND),
+
+    // --- Notification ---
+    NOTIFICATION_NOT_FOUND("4901", "Thông báo không tồn tại!", HttpStatus.NOT_FOUND),
 
 
     // ============================================ 5xxx - BUSINESS =================================================
@@ -182,6 +194,9 @@ public enum ResponseCode {
     FILE_UPLOAD_FAILED("5702", "Upload file thất bại!", HttpStatus.BAD_REQUEST),
     FILE_COPY_FAILED("5703", "Copy file thất bại!", HttpStatus.BAD_REQUEST),
     FILE_DELETE_FAILED("5704", "Xoá file thất bại!", HttpStatus.BAD_REQUEST),
+
+    // --- Comment ---
+    COMMENT_PARENT_SCOPE_MISMATCH("5801", "Bình luận cha không thuộc truyện hoặc chương này!", HttpStatus.BAD_REQUEST),
 
 
     // ==================================================== 6xxx - REQUEST ============================================

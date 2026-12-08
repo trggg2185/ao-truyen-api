@@ -48,6 +48,9 @@ public class SecutityConfig {
             "/transgroups/{id}/mangas", // lấy các manga đang dịch của nhóm
             "/mangas/{id}/chapters/{chapterId}",
             "/mangas/{id}/chapters", // lấy các chapter của 1 manga
+            "/mangas/{id}/comments", // lấy bình luận chung của manga
+            "/mangas/{id}/chapters/{chapterId}/comments", // lấy bình luận của chapter
+            "/comments/{id}/replies", // lấy phản hồi của 1 bình luận
             "/chapters/{id}/pages", // lấy các ảnh của 1 chapter
             "/categories", // lấy tất cả các thể loại
             "/categories/{id}", // lấy thể loại theo id
@@ -64,6 +67,7 @@ public class SecutityConfig {
                 .cors(Customizer.withDefaults()) // active cors để spring biết và dùng bean corsfilter đã đc config
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(request -> request
+                        .requestMatchers("/ws").permitAll() // xác thực JWT ở STOMP CONNECT trong WebSocketAuthChannelInterceptor
                         .requestMatchers(HttpMethod.POST, POST_PUBLIC_ENDPOINTS).permitAll()
                         .requestMatchers(HttpMethod.GET, "/users/me", "/users/me/**").authenticated()
                         .requestMatchers(HttpMethod.GET, GET_PUBLIC_ENDPOINTS).permitAll()

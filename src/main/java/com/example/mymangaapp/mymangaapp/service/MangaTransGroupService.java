@@ -36,7 +36,7 @@ public class MangaTransGroupService {
                 .orElseThrow(() -> new AppException(ResponseCode.MANGA_NOT_FOUND));
 
         // check có đúng là manga do nhóm này dịch ko
-        if (!mangaRepository.isMangaTranslatedByGroup(mangaId, groupId, TransGroupStatus.APPROVED)) {
+        if (!mangaRepository.isMangaTranslatedByGroup(groupId, mangaId, TransGroupStatus.APPROVED)) {
             throw new AppException(ResponseCode.UNAUTHORIZED);
         }
 

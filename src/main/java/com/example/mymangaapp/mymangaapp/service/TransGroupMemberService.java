@@ -5,8 +5,10 @@ import com.example.mymangaapp.mymangaapp.dto.transgroup.request.TransferLeadersh
 import com.example.mymangaapp.mymangaapp.entity.Role;
 import com.example.mymangaapp.mymangaapp.entity.TransGroup;
 import com.example.mymangaapp.mymangaapp.entity.User;
+import com.example.mymangaapp.mymangaapp.enums.NotificationType;
 import com.example.mymangaapp.mymangaapp.enums.TransGroupStatus;
 import com.example.mymangaapp.mymangaapp.enums.UserStatus;
+import com.example.mymangaapp.mymangaapp.event.NotificationEvent;
 import com.example.mymangaapp.mymangaapp.exception.AppException;
 import com.example.mymangaapp.mymangaapp.exception.ResponseCode;
 import com.example.mymangaapp.mymangaapp.repository.RoleRepository;
@@ -18,9 +20,12 @@ import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
+import java.util.Set;
 
 @Service @Slf4j
 @RequiredArgsConstructor
@@ -32,6 +37,7 @@ public class TransGroupMemberService {
     UserRepository userRepository;
     RoleRepository roleRepository;
     CustomUserDetailsService authUsers;
+    ApplicationEventPublisher eventPublisher;
 
     @Transactional
     @PreAuthorize("@groupSec.isGroupLeader(#groupId)") // user hiện tại phải là leader nhóm này
@@ -67,6 +73,15 @@ public class TransGroupMemberService {
         member.getRoles().remove(translatorRole);
 
         authUsers.evict(memberId);
+
+        eventPublisher.publishEvent(NotificationEvent.builder()
+                .type(NotificationType.GROUP_MEMBER_KICKED)
+                .actorId(SecurityUtils.getCurrentUserId())
+                .title("Bạn đã bị mời khỏi nhóm dịch")
+                .message("Bạn không còn là thành viên của nhóm \"" + transGroup.getName() + "\".")
+                .targetUrl("/groups")
+                .directRecipientIds(Set.of(memberId))
+                .build());
     }
 
     // Leader nhóm chuyển quyền leader cho 1 thành viên trong nhóm đó
@@ -110,6 +125,18 @@ public class TransGroupMemberService {
         // set leader mới của group
         transGroup.setLeader(newLeader);
         newLeader.setTransGroup(null);
+
+        String actorId = SecurityUtils.getCurrentUserId();
+        eventPublisher.publishEvent(NotificationEvent.builder()
+                .type(NotificationType.GROUP_LEADERSHIP_TRANSFERRED)
+                .actorId(actorId)
+                .title("Chuyển quyền trưởng nhóm")
+                .message("Quyền trưởng nhóm \"" + transGroup.getName() + "\" đã được chuyển cho "
+                        + (newLeader.getDisplayName() != null && !newLeader.getDisplayName().isBlank()
+                        ? newLeader.getDisplayName() : newLeader.getUsername()) + ".")
+                .targetUrl("/groups/" + transGroup.getSlug())
+                .directRecipientIds(Set.of(newLeader.getId(), oldLeader.getId()))
+                .build());
     }
 
 }

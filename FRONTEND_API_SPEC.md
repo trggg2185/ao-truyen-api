@@ -444,7 +444,7 @@ interface ReadingHistoryResponse {
 
 ### 7.6 Translation Groups (`/transgroups`, `/admin/transgroups`)
 - `GET /users/me/transgroups` → `ApiResponse<TransGroupOfUserResponse>`
-- `GET /transgroups?page=0&size=20&sortBy=createdAt` (public) → `ApiResponse<PaginatedResponse<TransGroupSummaryResponse>>`
+- `GET /transgroups?page=0&size=20&sortBy=createdAt&keyword=` (public) → `ApiResponse<PaginatedResponse<TransGroupSummaryResponse>>`. Optional `keyword` filters approved groups by name or slug.
 - `GET /transgroups/{idOrSlug}` (public) → `ApiResponse<TransGroupResponse>`
 - `PATCH /transgroups/{id}` (multipart, leader/admin) → `ApiResponse<TransGroupResponse>`
 - `DELETE /transgroups/{id}` (leader/admin) → `ApiResponse<DeleteTransGroupResponse>`
@@ -468,3 +468,88 @@ interface ReadingHistoryResponse {
 - `POST /admin/roles`, `GET /admin/roles`, `DELETE /admin/roles/{id}`
 - `POST /admin/permissions`, `GET /admin/permissions`, `DELETE /admin/permissions/{id}`
 - `POST /files/upload` (multipart `file`), `POST /files/upload-multi` (multipart `files`)
+
+### 7.9 Comments (`/mangas/{mangaId}/comments`, `/mangas/{mangaId}/chapters/{chapterId}/comments`, `/comments/{commentId}`)
+Manga comments (`chapterId = null`) and chapter comments (`chapterId != null`) are strictly separated. Replies are 1-level; replying to a reply automatically flattens to the root comment and populates `replyToUser`.
+
+- `GET /mangas/{mangaId}/comments?page=0&size=20&sortDir=desc` (public) → `ApiResponse<PaginatedResponse<CommentResponse>>` (root manga comments only, each includes `replyCount`). `sortDir` accepts `desc` (default) or `asc`.
+- `GET /mangas/{mangaId}/chapters/{chapterId}/comments?page=0&size=20&sortDir=desc` (public) → `ApiResponse<PaginatedResponse<CommentResponse>>` (root chapter comments only, each includes `replyCount`).
+- `GET /comments/{commentId}/replies?page=0&size=10` (public) → `ApiResponse<PaginatedResponse<CommentResponse>>` (ordered oldest-first `createdAt ASC`).
+- `POST /mangas/{mangaId}/comments` (authenticated) → `ApiResponse<CommentResponse>`. Body: `{ content, parentCommentId? }`.
+- `POST /mangas/{mangaId}/chapters/{chapterId}/comments` (authenticated) → `ApiResponse<CommentResponse>`. Body: `{ content, parentCommentId? }`.
+- `PATCH /comments/{commentId}` (comment author only) → `ApiResponse<CommentResponse>`. Body: `{ content }`. Sets `edited = true`.
+- `DELETE /comments/{commentId}` (comment author, approved group leader of the manga, or `ADMIN`) → `ApiResponse<void>`. Hard-deletes the comment and cascades to its replies.
+
+```ts
+interface CommentCreationRequest {
+  content: string; // required, 1..1000 chars
+  parentCommentId?: string | null;
+}
+
+interface CommentUpdateRequest {
+  content: string; // required, 1..1000 chars
+}
+
+interface CommentAuthorResponse extends UserSummaryResponse {
+  admin: boolean;
+  groupRole: 'LEADER' | 'MEMBER' | null;
+  transGroup: TransGroupSummaryResponse | null;
+}
+
+interface CommentResponse {
+  id: string;
+  mangaId: string;
+  chapterId: string | null;
+  parentCommentId: string | null;
+  content: string;
+  edited: boolean;
+  replyCount: number;
+  createdAt: string;
+  updatedAt: string;
+  author: CommentAuthorResponse;
+  replyToUser: UserSummaryResponse | null;
+}
+```
+
+### 7.10 Notifications & Realtime WebSocket (STOMP)
+All notification endpoints require an access token. Notifications older than 60 days are automatically purged daily.
+
+- `GET /notifications?page=0&size=20&unreadOnly=false` → `ApiResponse<PaginatedResponse<NotificationResponse>>` (newest first).
+- `GET /notifications/unread-count` → `ApiResponse<number>`.
+- `PATCH /notifications/{id}/read` → `ApiResponse<void>`.
+- `PATCH /notifications/read-all` → `ApiResponse<void>`.
+- `DELETE /notifications/{id}` → `ApiResponse<void>`.
+- `DELETE /notifications/read` → `ApiResponse<void>` (deletes all read notifications for the current user).
+- **WebSocket (STOMP)**:
+  - Native WebSocket URL: `ws(s)://<host>/mymangaapp/ws`
+  - Authenticate on STOMP `CONNECT` via header `Authorization: Bearer <accessToken>` (never pass JWT in query params).
+  - Subscribe to `/user/queue/notifications` to receive realtime `NotificationResponse` JSON frames (fan-out backed by Redis Pub/Sub).
+
+```ts
+type NotificationType =
+  | 'NEW_CHAPTER'
+  | 'GROUP_CREATION_REQUESTED'
+  | 'GROUP_CREATION_APPROVED'
+  | 'GROUP_CREATION_REJECTED'
+  | 'GROUP_JOIN_REQUESTED'
+  | 'GROUP_JOIN_APPROVED'
+  | 'GROUP_JOIN_REJECTED'
+  | 'GROUP_MEMBER_KICKED'
+  | 'GROUP_LEADERSHIP_TRANSFERRED'
+  | 'GROUP_DELETED'
+  | 'MANGA_COLLAB_ADDED'
+  | 'MANGA_COMMENTED'
+  | 'COMMENT_REPLIED'
+  | 'COMMENT_DELETED';
+
+interface NotificationResponse {
+  id: string;
+  type: NotificationType;
+  title: string;
+  message: string;
+  targetUrl: string | null;
+  read: boolean;
+  createdAt: string;
+  actor: UserSummaryResponse | null;
+}
+```

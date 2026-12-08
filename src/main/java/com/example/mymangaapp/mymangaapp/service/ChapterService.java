@@ -9,16 +9,20 @@ import com.example.mymangaapp.mymangaapp.dto.common.PaginatedResponse;
 import com.example.mymangaapp.mymangaapp.entity.Chapter;
 import com.example.mymangaapp.mymangaapp.entity.Manga;
 import com.example.mymangaapp.mymangaapp.entity.Page;
+import com.example.mymangaapp.mymangaapp.enums.NotificationType;
+import com.example.mymangaapp.mymangaapp.event.NotificationEvent;
 import com.example.mymangaapp.mymangaapp.exception.AppException;
 import com.example.mymangaapp.mymangaapp.exception.ResponseCode;
 import com.example.mymangaapp.mymangaapp.mapper.ChapterMapper;
 import com.example.mymangaapp.mymangaapp.repository.ChapterRepository;
 import com.example.mymangaapp.mymangaapp.repository.MangaRepository;
+import com.example.mymangaapp.mymangaapp.security.utils.SecurityUtils;
 import com.example.mymangaapp.mymangaapp.service.storage.StorageCleanup;
 import com.example.mymangaapp.mymangaapp.service.storage.StorageService;
 import com.example.mymangaapp.mymangaapp.utils.PaginationUtils;
 import com.example.mymangaapp.mymangaapp.utils.StorageKeysUtils;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
@@ -39,6 +43,7 @@ public class ChapterService {
     private final PageService pageService;
     private final StorageService storageService;
     private final StorageCleanup storageCleanup;
+    private final ApplicationEventPublisher eventPublisher;
 
     @PreAuthorize("@chapterSec.canModifyChapter(#mangaId)")
     @Transactional
@@ -51,6 +56,19 @@ public class ChapterService {
         replacePages(chapter, request.getPageUrls());
         manga.setLatestChapterAt(chapter.getCreatedAt());
         manga.setLatestChapterIndex(chapter.getChapterIndex());
+
+        String chapterTitle = chapter.getTitle() != null && !chapter.getTitle().isBlank()
+                ? "Chương " + chapter.getChapterIndex() + ": " + chapter.getTitle()
+                : "Chương " + chapter.getChapterIndex();
+        eventPublisher.publishEvent(NotificationEvent.builder()
+                .type(NotificationType.NEW_CHAPTER)
+                .actorId(SecurityUtils.findCurrentUserId().orElse(null))
+                .title(manga.getName() + " có chương mới")
+                .message("Đã đăng " + chapterTitle + ".")
+                .targetUrl("/mangas/" + manga.getSlug() + "/read/" + chapter.getId())
+                .bookmarkMangaId(manga.getId())
+                .build());
+
         return withNavigation(mangaId, chapterMapper.toChapterResponse(chapter));
     }
 

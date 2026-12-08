@@ -15,7 +15,9 @@ import com.example.mymangaapp.mymangaapp.entity.Category;
 import com.example.mymangaapp.mymangaapp.entity.Manga;
 import com.example.mymangaapp.mymangaapp.entity.TransGroup;
 import com.example.mymangaapp.mymangaapp.enums.MangaStatus;
+import com.example.mymangaapp.mymangaapp.enums.NotificationType;
 import com.example.mymangaapp.mymangaapp.enums.TransGroupStatus;
+import com.example.mymangaapp.mymangaapp.event.NotificationEvent;
 import com.example.mymangaapp.mymangaapp.exception.AppException;
 import com.example.mymangaapp.mymangaapp.exception.ResponseCode;
 import com.example.mymangaapp.mymangaapp.mapper.MangaMapper;
@@ -35,6 +37,7 @@ import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -61,6 +64,7 @@ public class MangaService {
     StorageService storageService;
     SequenceCounterService sequenceCounterService;
     StorageCleanup storageCleanup;
+    ApplicationEventPublisher eventPublisher;
 
     // ----------------------------chức năng dành cho leader nhóm ---------------------------------//
 
@@ -111,7 +115,22 @@ public class MangaService {
             manga.setCoverImageUrl(finalCoverUrl);
         }
 
-        return mangaMapper.toMangaResponse(mangaRepository.save(manga));
+        Manga saved = mangaRepository.save(manga);
+
+        Set<String> collabGroupIds = new HashSet<>(groupIds);
+        collabGroupIds.remove(myGroup.getId());
+        if (!collabGroupIds.isEmpty()) {
+            eventPublisher.publishEvent(NotificationEvent.builder()
+                    .type(NotificationType.MANGA_COLLAB_ADDED)
+                    .actorId(currentUserId)
+                    .title("Được thêm vào dịch chung truyện")
+                    .message("Nhóm của bạn đã được mời dịch chung bộ truyện \"" + saved.getName() + "\".")
+                    .targetUrl("/mangas/" + saved.getSlug())
+                    .teamGroupIds(collabGroupIds)
+                    .build());
+        }
+
+        return mangaMapper.toMangaResponse(saved);
     }
 
     @Transactional
@@ -192,6 +211,7 @@ public class MangaService {
                         .id(g.getGroupId())
                         .name(g.getName())
                         .slug(g.getSlug())
+                        .avatar(g.getAvatar())
                         .canRemove(g.getGroupId().equals(myGroup.getId()) && activeGroups.size() > 1)
                         .build())
                 .toList();
@@ -390,6 +410,15 @@ public class MangaService {
             throw new AppException(ResponseCode.TRANSGROUP_NOT_FOUND);
 
         manga.getTransGroups().addAll(newTransGroups);
+
+        eventPublisher.publishEvent(NotificationEvent.builder()
+                .type(NotificationType.MANGA_COLLAB_ADDED)
+                .actorId(SecurityUtils.getCurrentUserId())
+                .title("Được thêm vào dịch chung truyện")
+                .message("Nhóm của bạn đã được thêm vào dịch chung bộ truyện \"" + manga.getName() + "\".")
+                .targetUrl("/mangas/" + manga.getSlug())
+                .teamGroupIds(newIds)
+                .build());
     }
 
 }

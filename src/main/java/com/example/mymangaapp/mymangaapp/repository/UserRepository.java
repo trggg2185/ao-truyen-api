@@ -16,8 +16,10 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.lang.NonNull;
 
-import java.util.Optional;
+import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 
 public interface UserRepository extends JpaRepository<User, String> {
 
@@ -44,6 +46,22 @@ public interface UserRepository extends JpaRepository<User, String> {
             WHERE u.id = :userId AND r.name = :roleName
     """)
     boolean hasRole(String userId, String roleName);
+
+    @Query("""
+            SELECT DISTINCT u.id
+            FROM User u
+            JOIN u.roles r
+            WHERE u.id IN :userIds AND r.name = :roleName
+    """)
+    Set<String> findUserIdsWithRole(@Param("userIds") Collection<String> userIds, @Param("roleName") String roleName);
+
+    @Query("""
+            SELECT DISTINCT u.id
+            FROM User u
+            JOIN u.roles r
+            WHERE r.name = :roleName AND u.status = :status
+    """)
+    List<String> findUserIdsByRoleAndStatus(@Param("roleName") String roleName, @Param("status") UserStatus status);
 
     /*
      * DTO-based Projection cho GET /users/me:
@@ -100,6 +118,15 @@ public interface UserRepository extends JpaRepository<User, String> {
             FROM User u
     """)
     Page<UserSummaryResponse> findAllSummaries(Pageable pageable);
+
+    @Query("""
+            SELECT new com.example.mymangaapp.mymangaapp.dto.user.response.UserSummaryResponse(
+                u.id, u.username, u.displayName, u.avatar, u.status
+            )
+            FROM User u
+            WHERE u.id = :id
+    """)
+    Optional<UserSummaryResponse> findSummaryById(@Param("id") String id);
 
     @EntityGraph(attributePaths = { "roles", "transGroup" })
     Optional<User> findWithDetailsById(@NonNull String id);

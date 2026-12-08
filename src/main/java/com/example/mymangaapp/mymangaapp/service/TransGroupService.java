@@ -11,7 +11,9 @@ import com.example.mymangaapp.mymangaapp.entity.*;
 import com.example.mymangaapp.mymangaapp.enums.GroupCreationRequestStatus;
 import com.example.mymangaapp.mymangaapp.enums.GroupJoinRequestStatus;
 import com.example.mymangaapp.mymangaapp.enums.MyGroupStatus;
+import com.example.mymangaapp.mymangaapp.enums.NotificationType;
 import com.example.mymangaapp.mymangaapp.enums.TransGroupStatus;
+import com.example.mymangaapp.mymangaapp.event.NotificationEvent;
 import com.example.mymangaapp.mymangaapp.exception.AppException;
 import com.example.mymangaapp.mymangaapp.exception.ResponseCode;
 import com.example.mymangaapp.mymangaapp.mapper.TransGroupMapper;
@@ -27,6 +29,7 @@ import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.lang.NonNull;
@@ -35,8 +38,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.annotation.Isolation;
 
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 @Service @Slf4j
 @RequiredArgsConstructor
@@ -56,6 +61,7 @@ public class TransGroupService {
     StorageService storageService;
     SequenceCounterService sequenceCounterService;
     CustomUserDetailsService authUsers;
+    ApplicationEventPublisher eventPublisher;
 
     @Transactional
     public TransGroup createTransGroup(GroupCreationRequest groupCreationRequest) {
@@ -124,17 +130,22 @@ public class TransGroupService {
 
     // ----------------------------------- chức năng public (cho khách) -----------------------------------//
 
-    // Lấy tất cả nhóm dịch đã được chấp thuận bằng DTO-based Projection
+    // Lấy tất cả nhóm dịch đã được chấp thuận bằng DTO-based Projection (hỗ trợ tìm kiếm theo tên/slug)
     public PaginatedResponse<TransGroupSummaryResponse> getGroups(
             int page, int size,
-            @NonNull String sortBy
+            @NonNull String sortBy,
+            String keyword
     ) {
-
-        // sort giảm dần
         Pageable pageable = PaginationUtils.createPageable(page, size, sortBy, "createdAt", "updatedAt", "name");
 
+        String pattern = null;
+        if (keyword != null && !keyword.isBlank()) {
+            String escaped = keyword.trim().replace("!", "!!").replace("%", "!%").replace("_", "!_");
+            pattern = "%" + escaped + "%";
+        }
+
         Page<TransGroupSummaryResponse> dtoPage = transGroupRepository
-                .findSummaries(TransGroupStatus.APPROVED, pageable);
+                .findSummaries(TransGroupStatus.APPROVED, pattern, pageable);
 
         return PaginatedResponse.of(dtoPage);
     }
@@ -171,7 +182,7 @@ public class TransGroupService {
         Pageable pageable = PaginationUtils.createPageable(page, size, sortBy, "createdAt", "updatedAt", "name");
 
         Page<TransGroupSummaryResponse> dtoPage = transGroupRepository
-                .findSummaries(status, pageable);
+                .findSummaries(status, null, pageable);
 
         return PaginatedResponse.of(dtoPage);
     }
@@ -221,6 +232,17 @@ public class TransGroupService {
         leader.getRoles().removeIf(role -> RoleConstants.TRANSLATOR.equals(role.getName()));
         authUsers.evict(leader.getId());
         memberIds.forEach(authUsers::evict);
+
+        Set<String> recipients = new HashSet<>(memberIds);
+        recipients.add(leader.getId());
+        eventPublisher.publishEvent(NotificationEvent.builder()
+                .type(NotificationType.GROUP_DELETED)
+                .actorId(SecurityUtils.getCurrentUserId())
+                .title("Nhóm dịch đã bị xóa")
+                .message("Nhóm dịch \"" + transGroup.getName() + "\" đã ngừng hoạt động.")
+                .targetUrl("/groups")
+                .directRecipientIds(recipients)
+                .build());
     }
 
     @PreAuthorize("@groupSec.isGroupLeaderOrAdmin(#id)")

@@ -43,9 +43,10 @@ public class TransGroupController {
     public ApiResponse<PaginatedResponse<TransGroupSummaryResponse>> getGroups(
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
-            @RequestParam(defaultValue = "createdAt") String sortBy
+            @RequestParam(defaultValue = "createdAt") String sortBy,
+            @RequestParam(required = false) String keyword
     ) {
-        PaginatedResponse<TransGroupSummaryResponse> responses = transGroupService.getGroups(page, size, sortBy);
+        PaginatedResponse<TransGroupSummaryResponse> responses = transGroupService.getGroups(page, size, sortBy, keyword);
 
         return ApiResponse.<PaginatedResponse<TransGroupSummaryResponse>>builder()
                 .result(responses)

@@ -1,0 +1,20 @@
+CREATE TABLE comment (
+    id VARCHAR(255) NOT NULL PRIMARY KEY,
+    user_id VARCHAR(255) NOT NULL,
+    manga_id VARCHAR(255) NOT NULL,
+    chapter_id VARCHAR(255) NULL,
+    parent_comment_id VARCHAR(255) NULL,
+    reply_to_user_id VARCHAR(255) NULL,
+    content VARCHAR(1000) NOT NULL,
+    edited BIT(1) NOT NULL DEFAULT 0,
+    created_at DATETIME(6) NOT NULL,
+    updated_at DATETIME(6) NOT NULL,
+    CONSTRAINT fk_comment_user FOREIGN KEY (user_id) REFERENCES user (id),
+    CONSTRAINT fk_comment_manga FOREIGN KEY (manga_id) REFERENCES manga (id) ON DELETE CASCADE,
+    CONSTRAINT fk_comment_chapter FOREIGN KEY (chapter_id) REFERENCES chapter (id) ON DELETE CASCADE,
+    CONSTRAINT fk_comment_parent FOREIGN KEY (parent_comment_id) REFERENCES comment (id) ON DELETE CASCADE,
+    CONSTRAINT fk_comment_reply_to_user FOREIGN KEY (reply_to_user_id) REFERENCES user (id) ON DELETE SET NULL,
+    INDEX ix_comment_manga_root (manga_id, chapter_id, created_at),
+    INDEX ix_comment_chapter_root (chapter_id, parent_comment_id, created_at),
+    INDEX ix_comment_parent_created (parent_comment_id, created_at)
+) ENGINE=InnoDB;

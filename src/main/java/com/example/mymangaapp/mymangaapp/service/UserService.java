@@ -3,6 +3,7 @@ package com.example.mymangaapp.mymangaapp.service;
 import com.example.mymangaapp.mymangaapp.constant.RoleConstants;
 import com.example.mymangaapp.mymangaapp.repository.ReadingHistoryRepository;
 import com.example.mymangaapp.mymangaapp.repository.BookmarkRepository;
+import com.example.mymangaapp.mymangaapp.repository.NotificationRepository;
 import com.example.mymangaapp.mymangaapp.dto.common.PaginatedResponse;
 import com.example.mymangaapp.mymangaapp.dto.user.request.UserUpdateRequest;
 import com.example.mymangaapp.mymangaapp.dto.user.response.CurrentUserResponse;
@@ -57,6 +58,7 @@ public class UserService {
     GroupJoinRequestRepository groupJoinRequests;
     BookmarkRepository bookmarks;
     ReadingHistoryRepository readingHistory;
+    NotificationRepository notifications;
 
     // ---------------------------------- chức năng cho khách ---------------------------------------------------- //
 
@@ -145,6 +147,7 @@ public class UserService {
         groupJoinRequests.deletePendingByUserId(currentUserId);
         bookmarks.removeAllForUser(currentUserId);
         readingHistory.removeAllForUser(currentUserId);
+        notifications.deleteAllByRecipientId(currentUserId);
         authUsers.evict(currentUserId);
         refreshTokenService.revokeAllForUser(currentUserId);
         storageCleanup.deletePrefixAfterCommit(StorageKeysUtils.userPrefix(currentUserId));

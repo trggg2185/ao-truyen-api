@@ -7,8 +7,10 @@ import com.example.mymangaapp.mymangaapp.entity.Role;
 import com.example.mymangaapp.mymangaapp.entity.TransGroup;
 import com.example.mymangaapp.mymangaapp.entity.User;
 import com.example.mymangaapp.mymangaapp.enums.GroupJoinRequestStatus;
+import com.example.mymangaapp.mymangaapp.enums.NotificationType;
 import com.example.mymangaapp.mymangaapp.enums.TransGroupStatus;
 import com.example.mymangaapp.mymangaapp.enums.UserStatus;
+import com.example.mymangaapp.mymangaapp.event.NotificationEvent;
 import com.example.mymangaapp.mymangaapp.security.service.CustomUserDetailsService;
 import org.springframework.transaction.annotation.Isolation;
 import com.example.mymangaapp.mymangaapp.exception.AppException;
@@ -22,12 +24,14 @@ import com.example.mymangaapp.mymangaapp.security.utils.SecurityUtils;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.lang.NonNull;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
@@ -41,6 +45,7 @@ public class GroupJoinRequestService {
     TransGroupRepository transGroupRepository;
     GroupJoinRequestRepository groupJoinRequestRepository;
     GroupJoinRequestMapper groupJoinRequestMapper;
+    ApplicationEventPublisher eventPublisher;
 
     // ---------------------------------------chức năng cho user đã đăng nhập ---------------------------------------//
 
@@ -66,7 +71,19 @@ public class GroupJoinRequestService {
                 .user(user)
                 .build();
 
-        return groupJoinRequestMapper.toJoinRequestResponse(groupJoinRequestRepository.save(groupJoinRequest));
+        GroupJoinRequest saved = groupJoinRequestRepository.save(groupJoinRequest);
+        String displayName = user.getDisplayName() != null && !user.getDisplayName().isBlank()
+                ? user.getDisplayName() : user.getUsername();
+        eventPublisher.publishEvent(NotificationEvent.builder()
+                .type(NotificationType.GROUP_JOIN_REQUESTED)
+                .actorId(user.getId())
+                .title("Yêu cầu gia nhập nhóm mới")
+                .message(displayName + " muốn tham gia nhóm \"" + transGroup.getName() + "\".")
+                .targetUrl("/groups/" + transGroup.getSlug())
+                .directRecipientIds(Set.of(transGroup.getLeader().getId()))
+                .build());
+
+        return groupJoinRequestMapper.toJoinRequestResponse(saved);
     }
 
     // Lấy danh sách yêu cầu gia nhập nhóm của chính user hiện tại bằng DTO-based Projection
@@ -108,6 +125,16 @@ public class GroupJoinRequestService {
             request.setStatus(GroupJoinRequestStatus.APPROVED);
         }
         groupJoinRequestRepository.deletePendingByUserId(user.getId());
+
+        eventPublisher.publishEvent(NotificationEvent.builder()
+                .type(NotificationType.GROUP_JOIN_APPROVED)
+                .actorId(SecurityUtils.getCurrentUserId())
+                .title("Đã được duyệt vào nhóm dịch")
+                .message("Bạn đã trở thành thành viên của nhóm \"" + group.getName() + "\".")
+                .targetUrl("/groups/" + group.getSlug())
+                .directRecipientIds(Set.of(user.getId()))
+                .build());
+
         return groupJoinRequestMapper.toJoinRequestResponse(previousApproval.orElse(request));
     }
 
@@ -124,6 +151,16 @@ public class GroupJoinRequestService {
                 });
 
         request.setStatus(GroupJoinRequestStatus.REJECTED);
+
+        eventPublisher.publishEvent(NotificationEvent.builder()
+                .type(NotificationType.GROUP_JOIN_REJECTED)
+                .actorId(SecurityUtils.getCurrentUserId())
+                .title("Yêu cầu gia nhập nhóm bị từ chối")
+                .message("Yêu cầu tham gia nhóm \"" + group.getName() + "\" đã bị từ chối.")
+                .targetUrl("/my/join-requests")
+                .directRecipientIds(Set.of(request.getUser().getId()))
+                .build());
+
         return groupJoinRequestMapper.toJoinRequestResponse(request);
     }
 

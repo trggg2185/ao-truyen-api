@@ -7,6 +7,9 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import java.util.List;
 
 public interface BookmarkRepository extends JpaRepository<Bookmark, String> {
 
@@ -33,4 +36,12 @@ public interface BookmarkRepository extends JpaRepository<Bookmark, String> {
             WHERE b.user.id = :userId
     """)
     Page<MangaSummaryResponse> findMangas(String userId, Pageable pageable);
+
+    @Query("""
+            SELECT b.user.id
+            FROM Bookmark b
+            WHERE b.manga.id = :mangaId
+              AND b.user.status = com.example.mymangaapp.mymangaapp.enums.UserStatus.ACTIVE
+    """)
+    List<String> findActiveUserIdsByMangaId(@Param("mangaId") String mangaId);
 }

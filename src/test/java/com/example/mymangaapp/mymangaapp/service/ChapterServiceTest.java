@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageRequest;
 
 import java.util.List;
@@ -37,13 +38,14 @@ class ChapterServiceTest {
     @Mock PageService pages;
     @Mock StorageService storage;
     @Mock StorageCleanup cleanup;
+    @Mock ApplicationEventPublisher eventPublisher;
 
     private ChapterService service;
     private Chapter chapter;
 
     @BeforeEach
     void setUp() {
-        service = new ChapterService(chapters, mangas, mapper, pages, storage, cleanup);
+        service = new ChapterService(chapters, mangas, mapper, pages, storage, cleanup, eventPublisher);
         Manga manga = Manga.builder().id("manga").build();
         chapter = Chapter.builder().id("chapter").manga(manga).chapterIndex(4).build();
         when(mangas.findForUpdateById("manga")).thenReturn(Optional.of(manga));
