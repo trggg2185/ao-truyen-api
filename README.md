@@ -1,114 +1,156 @@
-# Ảo Truyện API (`mymangaapp`)
+# Ảo Truyện API (`ao-truyen-api`)
 
-Backend REST API cho nền tảng đọc truyện tranh (Manga) và quản lý nhóm dịch (**Ảo Truyện API**).
-Dự án cho phép độc giả tìm kiếm, đọc truyện theo chương/trang, khám phá các nhóm dịch; hỗ trợ người dùng đăng nhập qua Google OAuth2, xin gia nhập hoặc đăng ký thành lập nhóm dịch; đồng thời cung cấp bộ công cụ quản trị cho Leader nhóm dịch và Admin.
+Backend REST API & Realtime WebSocket server cho nền tảng đọc truyện tranh (Manga) và quản lý nhóm dịch **Ảo Truyện**.
 
-## Tính năng chính
+- **Frontend Repository:** [ao-truyen-web-app](https://github.com/trggg2185/ao-truyen-web-app)
+- **API Specification:** [`FRONTEND_API_SPEC.md`](FRONTEND_API_SPEC.md)
+- **Live Demo:** *(Cập nhật link sau khi deploy)*
 
-- **Xác thực hiện đại (OAuth2 + JWT + Rotating Refresh Cookie)**:
-  - Đăng nhập/Đăng ký tự động qua Google ID Token (`POST /auth/social/google`), liên kết đa danh tính qua bảng `user_identity`.
-  - Access Token dạng JWT (HS512, ngắn hạn, lưu trên RAM frontend) kết hợp Refresh Token dạng chuỗi ngẫu nhiên 256-bit (băm SHA-256 lưu Redis, xoay vòng nguyên tử bằng Lua script `refresh_token.lua` và gắn vào `HttpOnly` cookie).
-- **Phân quyền (RBAC + Method Security)**:
-  - API kiểm tra Role (`ADMIN`, `USER`, `TRANSLATOR`) và quyền thao tác trên dữ liệu ở tầng Service. Các Permission được quản lý cùng Role qua API quản trị.
-- **Quản lý Nhóm dịch (Translation Groups)**:
-  - Quy trình gửi yêu cầu tạo nhóm dịch (Admin duyệt), xin gia nhập nhóm dịch (Leader duyệt), trục xuất thành viên (kick), chuyển nhượng quyền Leader, xoá mềm nhóm dịch (kiểm tra truyện mồ côi trước khi xoá).
-- **Quản lý Truyện, Thể loại, Chương và Trang ảnh**:
-  - Hỗ trợ nhiều nhóm cùng dịch một bộ truyện, sinh `slug` chuẩn SEO Tiếng Việt kèm bộ đếm tuần tự (`SequenceCounter` có khoá `PESSIMISTIC_WRITE`).
-  - Truy vấn đọc (Read paths) được tối ưu hoá toàn diện bằng **DTO-based Projection (`SELECT new ...`)** và **Interface-based Projection**, loại bỏ triệt để lỗi N+1 query, Cartesian Product và lỗi phân trang trên RAM (`HHH90003004`).
-- **Xử lý ảnh & Lưu trữ đám mây (Cloudflare R2)**:
-  - Kiểm tra định dạng, chống ảnh quá khổ (Decompression Bomb protection `MAX_PIXELS`), tự động cắt tỉa/nén sang định dạng `WebP` bằng `Thumbnailator` + `webp-imageio`.
-  - Cơ chế upload tạm (`tmp/`) -> promote sang thư mục chính thức khi tạo truyện/chương, tự động xoá file rác trên R2 nếu DB transaction rollback hoặc sau khi xoá truyện/chương/tài khoản (`StorageCleanup`).
-- **Redis Caching, Rate Limiting & Buffered Views**:
-  - Chặn spam API bằng Fixed-Window Rate Limit chạy Lua script nguyên tử (`rate_limit.lua`) theo `IP` hoặc `USER_ID`.
-  - Đệm lượt xem chương truyện (chống spam view 30 phút/người đọc) trên Redis và định kỳ đồng bộ (batch flush) xuống MySQL mỗi 5 phút bằng `JdbcTemplate` (`ViewFlushScheduler`).
+---
 
-## Công nghệ sử dụng (Tech Stack)
+## Kiến trúc hệ thống
 
-- **Ngôn ngữ & Framework**: Java 21, Spring Boot 3.5.14 (Web, Validation, Security, Data JPA, Data Redis, AOP, Actuator)
-- **Cơ sở dữ liệu**: MySQL, Redis
-- **Bảo mật & Xác thực**: Nimbus JOSE JWT 10.5, Google API Client 2.9.1
-- **Object Mapping & Boilerplate**: MapStruct 1.6.3, Lombok 1.18.38
-- **Lưu trữ & Xử lý ảnh**: AWS SDK S3 2.29.15 (Cloudflare R2), Thumbnailator 0.4.20, WebP ImageIO 0.1.6
-- **Tiện ích**: Slugify 3.0.7 + ICU4J 75.1
-- **Build Tool**: Maven Wrapper (`mvnw` / `mvnw.cmd`)
+```mermaid
+flowchart LR
+    Client["React SPA (Vite + TypeScript)"]
+    API["Spring Boot 3.5 API & STOMP WS"]
+    MySQL[("MySQL 8 (Flyway V1-V5)")]
+    Redis[("Redis (Cache / Lua / PubSub)")]
+    R2[("Cloudflare R2 (WebP Images)")]
+    Google["Google OAuth2"]
 
-## Cấu hình biến môi trường (`.env`)
+    Client -- "REST + HttpOnly Refresh Cookie" --> API
+    Client -- "STOMP WebSocket (/ws)" --> API
+    Client -- "Load WebP Pages (CDN)" --> R2
+    API -- "JPA Projections + JdbcTemplate Batch" --> MySQL
+    API -- "Auth Cache / Rate Limit / Refresh Token / PubSub" --> Redis
+    API -- "Upload / Promote / Cleanup" --> R2
+    API -- "Verify ID Token" --> Google
+```
 
-Dùng `.env.example` làm mẫu. Trước khi chạy, nạp các biến sau vào môi trường của tiến trình Java hoặc cấu hình chạy trong IDE.
+---
+
+## Điểm nhấn kỹ thuật & Tính năng chính
+
+### 1. Xác thực & Bảo mật hiện đại
+- **Google OAuth2 + Đa danh tính (`user_identity`)**: Đăng nhập/đăng ký qua Google ID Token (`POST /auth/social/{provider}`), tự sinh `username` duy nhất không trùng lặp.
+- **JWT HS512 + Rotating Refresh Token (Redis Lua Script)**:
+  - Access Token ngắn hạn (lưu trên RAM phía client), Refresh Token 256-bit băm SHA-256 lưu trên Redis và gắn `HttpOnly` cookie.
+  - Xoay vòng nguyên tử bằng Lua script ([`refresh_token.lua`](src/main/resources/refresh_token.lua)) có khoảng ân hạn (`grace period`) cho request song song và tự động thu hồi toàn bộ chuỗi token khi phát hiện tái sử dụng bất hợp pháp.
+- **Redis Auth Cache**: `CustomUserDetailsService` đệm quyền & trạng thái tài khoản trên Redis (fallback an toàn sang MySQL khi Redis gián đoạn), sử dụng `TransactionTemplate` đọc ngắn và tự động `evict` sau `afterCommit`.
+- **Phân quyền RBAC + Method Security**: Phân tách vai trò (`ADMIN`, `TRANSLATOR`, `USER`) kết hợp kiểm tra quyền sở hữu tài nguyên (`MangaSecurity`, `ChapterSecurity`, `GroupSecurity`).
+
+### 2. Tối ưu hiệu năng Database & Concurrency
+- **DTO-based & Interface-based Projections**: Tối ưu toàn bộ luồng đọc (`@Transactional(readOnly = true)`), tách truy vấn phân trang `ManyToMany` thành 1 query DTO Projection + batch `WHERE id IN (...)` nhằm triệt tiêu lỗi N+1, Cartesian Product và in-memory pagination (`HHH90003004`).
+- **Write-Behind View Caching**: Chống spam lượt xem 30 phút bằng Redis `SETNX`, cộng dồn trên Redis Hash và định kỳ đồng bộ theo lô (`JdbcTemplate.batchUpdate`) xuống MySQL qua `ViewFlushScheduler`.
+- **Rate Limiting phân tán**: Annotation `@RateLimit` + Spring AOP chạy Lua script nguyên tử ([`rate_limit.lua`](src/main/resources/rate_limit.lua)) theo IP hoặc User ID.
+- **Kiểm soát đồng thời & Đa tiến trình**: Khoá bi quan (`SELECT ... FOR UPDATE`) khi cấp `SequenceCounter` sinh SEO slug và thao tác nhạy cảm; khoá phân tán `SchedulerLock` trên Redis cho các tác vụ nền.
+- **Database Migration chuẩn Production**: Quản lý schema và performance indexes xuyên suốt qua **Flyway** (`V1` → `V5`) với `ddl-auto: validate`.
+
+### 3. Hệ sinh thái Truyện tranh, Cộng đồng & Thông báo Realtime
+- **Truyện, Chương & Tìm kiếm**: Hỗ trợ nhiều nhóm cùng dịch 1 bộ truyện, lọc đa tiêu chí (từ khoá, thể loại, trạng thái, sắp xếp), điều hướng chương trước/sau, quản lý bản nháp (`DRAFT`).
+- **Tủ truyện & Lịch sử đọc**: Theo dõi truyện (`Bookmark`) và lưu tiến độ đọc (`ReadingHistory`, 1 bản ghi duy nhất cho mỗi cặp `user`–`manga`).
+- **Bình luận phân cấp**: Bình luận theo truyện hoặc chương kèm phản hồi (`replies`).
+- **Thông báo Realtime (STOMP WebSocket + Redis Pub/Sub)**: Đẩy thông báo chương mới / phản hồi bình luận theo thời gian thực tới client đang kết nối qua `NotificationDispatcher`, `NotificationRedisSubscriber` và `WebSocketSessionRegistry` (xác thực JWT tại STOMP `CONNECT`), chạy trên thread pool giới hạn `notificationExecutor`.
+- **Quản trị Nhóm dịch**: Xin tạo nhóm (Admin duyệt), xin gia nhập nhóm (Leader duyệt), trục xuất thành viên, chuyển quyền Leader, xoá mềm nhóm an toàn.
+
+### 4. Pipeline xử lý ảnh & Cloudflare R2
+- Chuẩn hoá ảnh sang **WebP** bằng `Thumbnailator` + `webp-imageio`, kiểm tra định dạng và giới hạn `MAX_PIXELS` chống Decompression Bomb.
+- Quy trình upload tạm (`tmp/`) → promote khi lưu truyện/chương, kết hợp `StorageCleanup` (`TransactionSynchronizationManager`) tự động dọn file trên R2 sau khi DB commit hoặc rollback, cùng `StorageCleanupScheduler` dọn file mồ côi định kỳ.
+
+---
+
+## Tech Stack
+
+| Nhóm | Công nghệ |
+| :--- | :--- |
+| **Core** | Java 21, Spring Boot 3.5.14 (Web, Security, Data JPA, Data Redis, WebSocket, Validation, AOP, Actuator) |
+| **Database & Migration** | MySQL 8, Flyway (`flyway-core`, `flyway-mysql`), HikariCP |
+| **Cache & Realtime** | Redis (Lua Scripting, Pub/Sub, Distributed Lock), STOMP over WebSocket |
+| **Auth & Security** | Nimbus JOSE JWT 10.5, Google API Client 2.9.1 |
+| **Storage & Media** | Cloudflare R2 (AWS SDK S3 2.29), Thumbnailator 0.4.20, WebP ImageIO 0.1.6 |
+| **Utilities & Mapping** | MapStruct 1.6.3, Lombok 1.18.38, Slugify 3.0.7 + ICU4J 75.1 |
+
+---
+
+## Cấu hình biến môi trường
+
+Sao chép [`.env.example`](.env.example) thành `.env` và điền các giá trị tương ứng trước khi chạy:
 
 | Biến môi trường | Mô tả |
-| --- | --- |
-| `DB_URL` | JDBC URL kết nối MySQL |
-| `DB_PASSWORD` | Mật khẩu MySQL |
-| `REDIS_HOST` | Host của Redis (mặc định `localhost`) |
-| `REDIS_PORT` | Cổng Redis (mặc định `6379`) |
-| `REDIS_PASSWORD` | Mật khẩu Redis (mặc định rỗng) |
-| `REDIS_DATABASE` | Chỉ số DB Redis (mặc định `0`) |
-| `ADMIN_EMAIL` | Email Google được tự động cấp quyền `ADMIN` khi đăng nhập lần đầu |
-| `GOOGLE_CLIENT_ID` | Google OAuth2 Client ID |
-| `SIGNER_KEY` | Khóa bí mật ký JWT HS512 (tối thiểu 64 bytes) |
-| `ACCESS_TTL` | Thời gian sống của Access Token (VD: `15m`) |
-| `REFRESH_TTL` | Thời gian sống của Refresh Token (VD: `7d`) |
-| `REFRESH_GRACE` | Khoảng thời gian ân hạn khi xoay vòng Refresh Token (VD: `10s`) |
-| `COOKIE_SECURE` | Bật `Secure` cho cookie (`true` trên HTTPS production, `false` ở local) |
-| `CLOUDFLARE_R2_ACCESS_KEY_ID` | Access Key của Cloudflare R2 |
-| `CLOUDFLARE_R2_SECRET_ACCESS_KEY` | Secret Key của Cloudflare R2 |
-| `CLOUDFLARE_R2_ENDPOINT_URL` | S3 Endpoint URL của R2 |
-| `CLOUDFLARE_R2_BUCKET_NAME` | Tên R2 Bucket |
-| `CLOUDFLARE_R2_PUBLIC_URL` | Tên miền CDN công khai của R2 (không có dấu `/` ở cuối) |
+| :--- | :--- |
+| `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` | Thông tin kết nối MySQL 8 (`utf8mb4`) |
+| `DB_POOL_MAX_SIZE`, `DB_POOL_MIN_IDLE` | Cấu hình HikariCP connection pool (mặc định `25` / `5`) |
+| `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD`, `REDIS_DATABASE` | Thông tin kết nối Redis |
+| `CORS_ALLOWED_ORIGINS` | Danh sách origin được phép gọi API (phân tách bằng dấu phẩy) |
+| `FORWARD_HEADERS_STRATEGY`, `TRUSTED_PROXY_IP_REGEX` | Cấu hình lấy IP thật phía sau Reverse Proxy (`native` trên production) |
+| `SIGNER_KEY` | Khoá bí mật ký JWT HS512 (tối thiểu 64 bytes) |
+| `ACCESS_TTL`, `REFRESH_TTL`, `REFRESH_GRACE` | Thời hạn Access Token, Refresh Token và khoảng ân hạn (VD: `15m`, `7d`, `10s`) |
+| `COOKIE_SECURE` | Bật cờ `Secure` cho cookie (`true` trên HTTPS, `false` khi chạy local HTTP) |
+| `CLOUDFLARE_R2_*` | Access Key, Secret Key, Endpoint URL, Bucket Name và Public CDN URL của R2 |
+| `GOOGLE_CLIENT_ID` | Google OAuth 2.0 Web Client ID |
+| `ADMIN_EMAIL` | Email Google được tự động gán quyền `ADMIN` khi đăng nhập lần đầu |
+
+---
 
 ## Cách chạy dự án
 
-Từ thư mục gốc của dự án:
+### Yêu cầu
+- JDK 21+
+- MySQL 8+ (charset `utf8mb4`)
+- Redis 7+
+- Tài khoản Cloudflare R2 & Google OAuth Client ID
 
-```powershell
-# Chạy ứng dụng ở môi trường phát triển
-.\mvnw.cmd spring-boot:run
+### Lệnh chạy
+```bash
+# Chạy ứng dụng ở chế độ phát triển
+./mvnw spring-boot:run
 
 # Biên dịch kiểm tra lỗi
-.\mvnw.cmd clean compile
+./mvnw clean compile
+
+# Chạy unit tests
+./mvnw test
 
 # Đóng gói file JAR
-.\mvnw.cmd clean package
+./mvnw clean package
 ```
 
-Base URL mặc định tại local: `http://localhost:8080/mymangaapp`
+*(Trên Windows PowerShell, thay `./mvnw` bằng `.\mvnw.cmd`)*
 
-### Migration production
+Base URL mặc định tại local: `http://localhost:8080/mymangaapp`  
+WebSocket STOMP endpoint: `ws://localhost:8080/mymangaapp/ws`
 
-Chạy với `SPRING_PROFILES_ACTIVE=prod`. Profile này chạy Flyway, dùng Hibernate để kiểm tra schema và mặc định bật cookie `Secure`. Cấu hình `DB_USERNAME` và `CORS_ALLOWED_ORIGINS` theo môi trường triển khai.
+### Lưu ý khi chạy Production
+- Chạy với `SPRING_PROFILES_ACTIVE=prod` (bật `flyway`, `ddl-auto: validate`, `show-sql: false`, `cookie.secure: true`).
+- Khi đặt sau Reverse Proxy (Nginx/Cloudflare/PaaS), thiết lập `FORWARD_HEADERS_STRATEGY=native` và `TRUSTED_PROXY_IP_REGEX` khớp dải IP proxy đáng tin cậy.
 
-- **Database mới**. Tạo database MySQL 8 với charset `utf8mb4`. Khi ứng dụng khởi động, Flyway sẽ chạy V1 và V2.
-- **Database cũ do Hibernate tạo**. Dừng phiên bản cũ, sao lưu và đối chiếu schema trên bản sao với [V1](src/main/resources/db/migration/V1__init_schema.sql). Khi schema khớp, đánh dấu baseline Flyway ở phiên bản `1` và khởi động với profile `prod` để chạy V2. V2 thêm bảng tủ truyện và lịch sử, cập nhật metadata chương cùng tổng lượt xem, và căn chỉnh bộ đếm slug. Giữ các slug nhóm cũ để URL đã chia sẻ tiếp tục truy cập được cho tới khi nhóm đổi tên. [Lệnh baseline của Flyway](https://documentation.red-gate.com/flyway/reference/commands/baseline)
-- **Reverse proxy**. Khi triển khai sau proxy, đặt `FORWARD_HEADERS_STRATEGY=native` và `TRUSTED_PROXY_IP_REGEX` khớp chính xác IP trực tiếp của proxy. Proxy cần ghi lại `X-Forwarded-For` từ kết nối đáng tin cậy và cổng backend chỉ nên nhận kết nối từ proxy. [Tomcat Remote IP Valve](https://tomcat.apache.org/tomcat-10.1-doc/config/valve.html)
-
-Khi nâng cấp, để lịch đồng bộ lượt xem của bản cũ hoàn tất lô Redis `mymangaapp:views:chapter:processing` trước điểm chuyển phiên bản. Nếu còn lô dở, đối chiếu với MySQL trước khi khởi động bản mới để tránh ghi lại lượt xem đã commit từ bản cũ.
+---
 
 ## Cấu trúc thư mục
 
 ```text
 src/main/java/com/example/mymangaapp/mymangaapp/
-  annotation/       @RateLimit
-  aop/              RateLimitAspect
-  configuration/    InitApplicationConfig, AsyncConfig, MdcTaskDecorator
-  constant/         RoleConstants, SequenceCounterConstants
-  controller/       REST Controllers
-  dto/              Request/Response DTOs theo từng module
-  entity/           JPA Entities (kế thừa BaseEntity)
-  enums/            Domain Enums
-  exception/        AppException, ResponseCode, GlobalExceptionHandler
-  filter/           ApiLoggingFilter
-  mapper/           MapStruct Mappers
-  repository/       Spring Data JPA Repositories & DTO Projections
-    projection/     Interface-based Projections (MangaCategoryProjection, MangaTransGroupProjection)
-  scheduler/        ViewFlushScheduler, StorageCleanupScheduler
-  security/         JWT, OAuth2 Google Verifier, Cookie, Security & Redis/R2 Configs
-  service/          Business Logic Services (bao gồm auth/ và storage/)
-  utils/            HttpUtils, SlugUtils, StorageKeysUtils, UsernameGenerator, UUIDUtils
+├── annotation/       @RateLimit
+├── aop/              RateLimitAspect
+├── configuration/    AsyncConfig, InitApplicationConfig
+├── constant/         RoleConstants, SequenceCounterConstants
+├── controller/       REST Controllers (17 controllers theo từng domain)
+├── dto/              Request/Response DTOs
+├── entity/           JPA Entities (kế thừa BaseEntity)
+├── enums/            Domain Enums
+├── event/            NotificationEvent
+├── exception/        AppException, ResponseCode, GlobalExceptionHandler
+├── mapper/           MapStruct Mappers
+├── repository/       Spring Data JPA Repositories & Interface Projections
+├── scheduler/        ViewFlushScheduler, StorageCleanupScheduler, NotificationCleanupScheduler, SchedulerLock
+├── security/         SecurityConfig, JwtAuthenticationFilter, CustomUserDetailsService,
+│                     WebSocketConfig, WebSocketAuthChannelInterceptor, WebSocketSessionRegistry, ...
+├── service/          Business Logic Services (auth/, notification/, storage/, ...)
+└── utils/            HttpUtils, PaginationUtils, SlugUtils, StorageKeysUtils, UsernameGenerator, UUIDUtils
+
+src/main/resources/
+├── application.yaml / application-dev.yaml / application-prod.yaml
+├── rate_limit.lua / refresh_token.lua
+└── db/migration/     V1__init_schema.sql .. V5__performance_indexes.sql
 ```
-
-## Tài liệu liên quan trong kho mã nguồn
-
-- [`FRONTEND_API_SPEC.md`](FRONTEND_API_SPEC.md): Đặc tả chi tiết toàn bộ REST API, DTO TypeScript và luồng xác thực dành cho Frontend.
-- [`AGENTS.md`](AGENTS.md): Quy chuẩn kiến trúc, quy tắc DTO/Projection và hướng dẫn dành cho lập trình viên / AI coding agent.
-- [`PRODUCTION_READINESS_GUIDE.md`](PRODUCTION_READINESS_GUIDE.md): Phân tích chi tiết các điểm cần sửa trong code hiện tại, các tính năng cần bổ sung cho giai đoạn MVP Production, và hướng dẫn triển khai từng bước dễ bảo trì, mở rộng.

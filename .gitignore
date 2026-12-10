@@ -32,3 +32,8 @@ build/
 ### VS Code ###
 .vscode/
 .env
+
+### Internal / Personal Docs ###
+AGENTS.md
+PRODUCTION_READINESS_GUIDE.md
+docs/GIT_CHANGES_ANALYSIS.md
