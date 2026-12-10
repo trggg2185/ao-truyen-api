@@ -13,6 +13,7 @@ import com.example.mymangaapp.mymangaapp.security.jwt.AuthTokens;
 import com.example.mymangaapp.mymangaapp.security.social.ExternalIdentity;
 import com.example.mymangaapp.mymangaapp.security.social.SocialIdentityVerifierRegistry;
 import com.example.mymangaapp.mymangaapp.security.utils.JwtUtils;
+import com.example.mymangaapp.mymangaapp.security.websocket.WebSocketSessionRegistry;
 import com.example.mymangaapp.mymangaapp.service.InvalidatedTokenService;
 import com.example.mymangaapp.mymangaapp.service.RefreshTokenService;
 import lombok.AccessLevel;
@@ -39,6 +40,7 @@ public class AuthService {
     UserRepository userRepository;
 
     JwtUtils jwtUtils;
+    WebSocketSessionRegistry wsSessions;
     TransactionTemplate transactions;
 
     /*
@@ -123,6 +125,7 @@ public class AuthService {
                 if (remaining > 0) {
                     invalidatedTokenService.invalidateToken(claims.getJWTID(), Math.ceilDiv(remaining, 1000));
                 }
+                wsSessions.disconnectUser(claims.getSubject());
             }
         }
 
@@ -140,6 +143,7 @@ public class AuthService {
                 .orElseThrow(() -> new AppException(ResponseCode.UNAUTHENTICATED));
         if (user.getStatus() != UserStatus.ACTIVE) {
             refreshTokenService.revokeAllForUser(userId);
+            wsSessions.disconnectUser(userId);
             throw new AppException(ResponseCode.USER_BANNED);
         }
         return user;

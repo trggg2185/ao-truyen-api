@@ -1,11 +1,13 @@
 package com.example.mymangaapp.mymangaapp.controller;
 
+import com.example.mymangaapp.mymangaapp.annotation.RateLimit;
 import com.example.mymangaapp.mymangaapp.dto.groupcreation.request.CreationRequest;
 import com.example.mymangaapp.mymangaapp.dto.common.ApiResponse;
 import com.example.mymangaapp.mymangaapp.dto.groupcreation.response.CreationRequestResponse;
 import com.example.mymangaapp.mymangaapp.dto.common.PaginatedResponse;
 import com.example.mymangaapp.mymangaapp.dto.transgroup.response.TransGroupResponse;
 import com.example.mymangaapp.mymangaapp.enums.GroupCreationRequestStatus;
+import com.example.mymangaapp.mymangaapp.enums.LimitType;
 import com.example.mymangaapp.mymangaapp.service.GroupCreationRequestService;
 import jakarta.validation.Valid;
 import lombok.AccessLevel;
@@ -25,6 +27,7 @@ public class GroupCreationRequestController {
     // --------------------------chức năngdành cho user dãđăng nhập----------------------------------
 
     @PostMapping("/creation-requests")
+    @RateLimit(capacity = 5, resetTimeInSeconds = 3600, limitType = LimitType.USER_ID)
     public ApiResponse<CreationRequestResponse> requestCreateGroup(@Valid @RequestBody CreationRequest request) {
 
         CreationRequestResponse response = groupCreationRequestService.requestCreateGroup(request);
@@ -35,6 +38,7 @@ public class GroupCreationRequestController {
     }
 
     @GetMapping("/users/me/creation-requests")
+    @RateLimit(capacity = 30, limitType = LimitType.USER_ID)
     public ApiResponse<PaginatedResponse<CreationRequestResponse>> getMyCreationRequests(
             @RequestParam(required = false) GroupCreationRequestStatus status,
             @RequestParam(defaultValue = "0") int page,
@@ -53,6 +57,7 @@ public class GroupCreationRequestController {
     // ----------------------------chức năng dành cho admin ---------------------------------
 
     @PatchMapping("/admin/creation-requests/{requestId}/approve")
+    @RateLimit(capacity = 20, limitType = LimitType.USER_ID)
     public ApiResponse<TransGroupResponse> approveCreateGroup(@PathVariable @NonNull String requestId) {
 
         TransGroupResponse response = groupCreationRequestService.approveCreateGroup(requestId);
@@ -63,6 +68,7 @@ public class GroupCreationRequestController {
     }
 
     @PatchMapping("/admin/creation-requests/{requestId}/reject")
+    @RateLimit(capacity = 20, limitType = LimitType.USER_ID)
     public ApiResponse<CreationRequestResponse> rejectCreateGroup(@PathVariable @NonNull String requestId) {
 
         CreationRequestResponse response = groupCreationRequestService.rejectCreateGroup(requestId);
@@ -73,6 +79,7 @@ public class GroupCreationRequestController {
     }
 
     @GetMapping("/admin/creation-requests")
+    @RateLimit(capacity = 30, limitType = LimitType.USER_ID)
     public ApiResponse<PaginatedResponse<CreationRequestResponse>> getAllCreationRequests(
             @RequestParam(required = false) GroupCreationRequestStatus status,
             @RequestParam(defaultValue = "0") int page,

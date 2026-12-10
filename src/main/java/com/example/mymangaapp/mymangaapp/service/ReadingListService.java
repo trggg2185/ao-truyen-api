@@ -3,6 +3,7 @@ package com.example.mymangaapp.mymangaapp.service;
 import com.example.mymangaapp.mymangaapp.dto.chapter.response.ReadingHistoryResponse;
 import com.example.mymangaapp.mymangaapp.dto.common.PaginatedResponse;
 import com.example.mymangaapp.mymangaapp.dto.manga.response.MangaSummaryResponse;
+import com.example.mymangaapp.mymangaapp.enums.TransGroupStatus;
 import com.example.mymangaapp.mymangaapp.enums.UserStatus;
 import com.example.mymangaapp.mymangaapp.exception.AppException;
 import com.example.mymangaapp.mymangaapp.exception.ResponseCode;
@@ -27,13 +28,19 @@ public class ReadingListService {
 
     @Transactional
     public void addBookmark(String mangaId) {
-        lockManga(mangaId);
-        bookmarks.add(UUID.randomUUID().toString(), lockCurrentUser(), mangaId);
+        String userId = lockCurrentUser();
+        requireAccessibleManga(mangaId, userId);
+        bookmarks.add(UUID.randomUUID().toString(), userId, mangaId);
     }
 
     @Transactional
     public void removeBookmark(String mangaId) {
         bookmarks.remove(lockCurrentUser(), mangaId);
+    }
+
+    @Transactional(readOnly = true)
+    public boolean isBookmarked(String mangaId) {
+        return bookmarks.existsByUserIdAndMangaId(SecurityUtils.getCurrentUserId(), mangaId);
     }
 
     @Transactional(readOnly = true)
@@ -44,7 +51,6 @@ public class ReadingListService {
 
     @Transactional
     public void saveProgress(String mangaId, String chapterId) {
-        lockManga(mangaId);
         String userId = lockCurrentUser();
         if (!chapters.existsByIdAndMangaId(chapterId, mangaId)) {
             throw new AppException(ResponseCode.CHAPTER_NOT_FOUND);
@@ -58,8 +64,15 @@ public class ReadingListService {
         return PaginatedResponse.of(history.findProgress(SecurityUtils.getCurrentUserId(), pageable));
     }
 
-    private void lockManga(String mangaId) {
-        mangas.findForUpdateById(mangaId).orElseThrow(() -> new AppException(ResponseCode.MANGA_NOT_FOUND));
+    private void requireAccessibleManga(String mangaId, String userId) {
+        if (!mangas.existsById(mangaId)) {
+            throw new AppException(ResponseCode.MANGA_NOT_FOUND);
+        }
+        if (!chapters.existsByMangaId(mangaId)
+                && !SecurityUtils.isAdmin()
+                && !mangas.isMemberOrLeaderOfAnyGroupOfManga(userId, mangaId, TransGroupStatus.APPROVED)) {
+            throw new AppException(ResponseCode.MANGA_NOT_FOUND);
+        }
     }
 
     private String lockCurrentUser() {

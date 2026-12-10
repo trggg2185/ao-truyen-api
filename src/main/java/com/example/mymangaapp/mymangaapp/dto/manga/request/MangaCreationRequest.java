@@ -39,6 +39,7 @@ public class MangaCreationRequest {
 
     // khi tạo manga, có thể hay không kèm theo những nhóm tham gia dịch
     // ko có thì mặc định trong service luôn có nhóm của ng đang tạo truyện
+    @Size(max = 20, message = "FIELD_VALUE_INVALID")
     Set<@NotBlank(message = "FIELD_VALUE_INVALID") String> transGroups;
 
     // Not blank dùng cho string, còn notempty dùng cho collection, set, list

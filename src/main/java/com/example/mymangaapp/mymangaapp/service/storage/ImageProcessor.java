@@ -29,26 +29,16 @@ public class ImageProcessor {
 
     static Set<String> VALID_EXTENSIONS = Set.of("jpg", "jpeg", "png", "webp");
     static float QUALITY = 0.8f; // chất lượng ảnh
-    static long BYPASS_MAX_SIZE = 1024 * 1024;   // webp <= 1MB thì giữ nguyên
-    //private static final long MAX_PIXELS = 40_000_000L;
+    static long MAX_PIXELS = 40_000_000L; // ~160MB ARGB tối đa khi giải nén, chống bom ảnh
     static int AVATAR_SIZE = 256; // kích thước chiều dài + rộng của avatar (áp dụng cả user và group)
-    static int PAGE_MAX_WIDTH = 1200; // kíchthước chiều dài tối đa của ảnh cho chương truyện
-    static int MANGA_COVER_MAX_WIDTH = 600; // kích thước chiều dài tối đa ảnh bìa truyện, dọc, giữ tỷ lệ gốc
-    static int GROUP_COVER_WIDTH = 1200; // kích thước chiều dài ảnh bìa nhóm dịch, ngang 3:1
-    static int GROUP_COVER_HEIGHT = 400; // kích thước chiều rộng ảnh bìa nhóm dịch
+    static int PAGE_MAX_WIDTH = 1200; // kích thước chiều rộng tối đa của ảnh cho chương truyện
+    static int GROUP_COVER_WIDTH = 1200; // kích thước chiều rộng ảnh bìa nhóm dịch, ngang 3:1
+    static int GROUP_COVER_HEIGHT = 400; // kích thước chiều cao ảnh bìa nhóm dịch
 
-    /** Ảnh trang truyện: giới hạn chiều rộng 1200px, đổi sang webp. */
+    /** Ảnh trang truyện: luôn giải nén kiểm tra kích thước, giới hạn chiều rộng 1200px, mã hoá lại sang webp. */
     public byte[] optimize(MultipartFile file) throws IOException {
-        String extension = validate(file);
-
-        if (OUTPUT_EXTENSION.equals(extension) && file.getSize() <= BYPASS_MAX_SIZE) {
-            byte[] bytes = file.getBytes();
-            if (!looksLikeWebp(bytes)) throw new AppException(ResponseCode.FILE_INVALID);
-            return bytes;
-        }
-
+        validate(file);
         BufferedImage source = readImage(file);
-
         return fitWidth(source, PAGE_MAX_WIDTH);
     }
 
@@ -56,12 +46,6 @@ public class ImageProcessor {
     public byte[] toAvatar(MultipartFile file) throws IOException {
         validate(file);
         return cropToRatio(readImage(file), AVATAR_SIZE, AVATAR_SIZE);
-    }
-
-    /** Bìa truyện (dọc): chiều rộng tối đa 600px, giữ nguyên tỷ lệ, không cắt. */
-    public byte[] toMangaCover(MultipartFile file) throws IOException {
-        validate(file);
-        return fitWidth(readImage(file), MANGA_COVER_MAX_WIDTH);
     }
 
     /** Bìa nhóm dịch (ngang): cắt giữa theo tỷ lệ 3:1, tối đa 1200x400. */
@@ -128,19 +112,25 @@ public class ImageProcessor {
             ImageReader reader = readers.next();
             try {
                 reader.setInput(in);
-                /*long pixels = (long) reader.getWidth(0) * reader.getHeight(0);
-                if (pixels > MAX_PIXELS) throw new AppException(ResponseCode.FILE_SIZE_INVALID);*/
-                return reader.read(0);
+                int width = reader.getWidth(0);
+                int height = reader.getHeight(0);
+                if (width <= 0 || height <= 0) {
+                    throw new AppException(ResponseCode.FILE_INVALID);
+                }
+                long pixels = (long) width * height;
+                if (pixels > MAX_PIXELS) {
+                    throw new AppException(ResponseCode.FILE_SIZE_INVALID);
+                }
+                BufferedImage image = reader.read(0);
+                if (image == null) {
+                    throw new AppException(ResponseCode.FILE_INVALID);
+                }
+                return image;
+            } catch (IOException | IllegalArgumentException ex) {
+                throw new AppException(ResponseCode.FILE_INVALID);
             } finally {
                 reader.dispose();
             }
         }
-    }
-
-    // WebP là container RIFF: "RIFF" + 4 byte kích thước + "WEBP"
-    private boolean looksLikeWebp(byte[] b) {
-        return b.length > 12
-                && b[0] == 'R' && b[1] == 'I' && b[2] == 'F' && b[3] == 'F'
-                && b[8] == 'W' && b[9] == 'E' && b[10] == 'B' && b[11] == 'P';
     }
 }

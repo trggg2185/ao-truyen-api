@@ -8,6 +8,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 @FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
 public final class StorageKeysUtils {
@@ -15,6 +16,9 @@ public final class StorageKeysUtils {
     private StorageKeysUtils() {}
 
     static String TMP_PREFIX = "tmp/";
+    static Pattern TMP_KEY_PATTERN = Pattern.compile(
+            "^tmp/\\d{4}-\\d{2}-\\d{2}/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\.webp$"
+    );
     static String USER_PREFIX = "users/";
     static String GROUP_PREFIX = "groups/";
     static String MANGA_PREFIX = "mangas/";
@@ -66,7 +70,7 @@ public final class StorageKeysUtils {
     }
 
     public static boolean isTmp(String key) {
-        return key.startsWith(TMP_PREFIX);
+        return key != null && TMP_KEY_PATTERN.matcher(key).matches();
     }
 
     // tên file là uuid, đuôi file là webp

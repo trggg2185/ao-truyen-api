@@ -28,6 +28,7 @@ public class WebSocketAuthChannelInterceptor implements ChannelInterceptor {
 
     JwtUtils jwtUtils;
     CustomUserDetailsService customUserDetailsService;
+    WebSocketSessionRegistry sessionRegistry;
 
     @Override
     public Message<?> preSend(@NonNull Message<?> message, @NonNull MessageChannel channel) {
@@ -37,7 +38,7 @@ public class WebSocketAuthChannelInterceptor implements ChannelInterceptor {
         }
 
         StompCommand command = accessor.getCommand();
-        if (StompCommand.CONNECT.equals(command)) {
+        if (StompCommand.CONNECT.equals(command) || StompCommand.STOMP.equals(command)) {
             authenticate(accessor);
         } else if (StompCommand.SUBSCRIBE.equals(command)) {
             if (accessor.getUser() == null) {
@@ -74,6 +75,7 @@ public class WebSocketAuthChannelInterceptor implements ChannelInterceptor {
             // Đặt principal = userId (UUID) để convertAndSendToUser(recipientId, ...) luôn định tuyến chính xác
             var auth = new UsernamePasswordAuthenticationToken(details.getId(), null, details.getAuthorities());
             accessor.setUser(auth);
+            sessionRegistry.bindUser(accessor.getSessionId(), details.getId());
         } catch (AppException ex) {
             throw ex;
         } catch (RuntimeException ex) {

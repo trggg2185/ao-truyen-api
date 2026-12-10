@@ -9,6 +9,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.Duration;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -20,21 +21,29 @@ import java.util.TreeMap;
 public class ViewFlushScheduler {
 
     private static final int BATCH_SIZE = 500;
+    private static final Duration LOCK_TTL = Duration.ofMinutes(4);
 
     private final ChapterViewService viewService;
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transactions;
+    private final SchedulerLock schedulerLock;
 
     public ViewFlushScheduler(ChapterViewService viewService, JdbcTemplate jdbc,
-                              PlatformTransactionManager transactionManager) {
+                              PlatformTransactionManager transactionManager,
+                              SchedulerLock schedulerLock) {
         this.viewService = viewService;
         this.jdbc = jdbc;
+        this.schedulerLock = schedulerLock;
         this.transactions = new TransactionTemplate(transactionManager);
         this.transactions.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
     }
 
     @Scheduled(cron = "0 */5 * * * *")
     public void flushViews() {
+        schedulerLock.runWithLock("view-flush", LOCK_TTL, this::doFlushViews);
+    }
+
+    private void doFlushViews() {
         ViewBatch batch = viewService.claimPendingViews();
         if (batch == null) return;
 

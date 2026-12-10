@@ -29,11 +29,14 @@ public interface BookmarkRepository extends JpaRepository<Bookmark, String> {
     @Query("DELETE FROM Bookmark b WHERE b.user.id = :userId")
     void removeAllForUser(String userId);
 
+    boolean existsByUserIdAndMangaId(String userId, String mangaId);
+
     @Query("""
             SELECT new com.example.mymangaapp.mymangaapp.dto.manga.response.MangaSummaryResponse(
                 m.id, m.name, m.slug, m.coverImageUrl, m.authorsName, m.status, m.description, m.createdAt)
             FROM Bookmark b JOIN b.manga m
             WHERE b.user.id = :userId
+              AND EXISTS (SELECT 1 FROM Chapter c WHERE c.manga.id = m.id)
     """)
     Page<MangaSummaryResponse> findMangas(String userId, Pageable pageable);
 
@@ -42,6 +45,11 @@ public interface BookmarkRepository extends JpaRepository<Bookmark, String> {
             FROM Bookmark b
             WHERE b.manga.id = :mangaId
               AND b.user.status = com.example.mymangaapp.mymangaapp.enums.UserStatus.ACTIVE
+              AND (:afterUserId IS NULL OR b.user.id > :afterUserId)
+            ORDER BY b.user.id ASC
     """)
-    List<String> findActiveUserIdsByMangaId(@Param("mangaId") String mangaId);
+    List<String> findActiveUserIdsByMangaIdAfter(
+            @Param("mangaId") String mangaId,
+            @Param("afterUserId") String afterUserId,
+            Pageable pageable);
 }

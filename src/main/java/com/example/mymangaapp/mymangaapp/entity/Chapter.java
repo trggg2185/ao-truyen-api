@@ -2,11 +2,13 @@ package com.example.mymangaapp.mymangaapp.entity;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 import jakarta.persistence.*;
 import lombok.*;
 import lombok.experimental.FieldDefaults;
 import lombok.experimental.SuperBuilder;
+import org.springframework.data.domain.Persistable;
 
 @Getter
 @Setter
@@ -23,11 +25,33 @@ import lombok.experimental.SuperBuilder;
         }
 )
 @Entity
-public class Chapter extends BaseEntity {
+public class Chapter extends BaseEntity implements Persistable<String> {
 
     @Id
-    @GeneratedValue(strategy = GenerationType.UUID)
     String id;
+
+    @Transient
+    @Setter(AccessLevel.NONE)
+    @Builder.Default
+    boolean isNew = true;
+
+    @Override
+    public boolean isNew() {
+        return isNew;
+    }
+
+    @PrePersist
+    void ensureId() {
+        if (this.id == null) {
+            this.id = UUID.randomUUID().toString();
+        }
+    }
+
+    @PostLoad
+    @PostPersist
+    void markNotNew() {
+        this.isNew = false;
+    }
 
     // QH: Nhiều chapter thuộc về 1 manga thôi
     @ManyToOne(fetch = FetchType.LAZY)

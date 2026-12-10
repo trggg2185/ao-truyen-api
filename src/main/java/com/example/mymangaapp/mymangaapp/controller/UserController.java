@@ -34,6 +34,7 @@ public class UserController {
     // ---------------------- endpoint public đây (dành cho khách) -------------------------- //
 
     @GetMapping("/users/{idOrUsername}")
+    @RateLimit(capacity = 60)
     public ApiResponse<PublicUserProfileResponse> getUserProfile(@PathVariable @NonNull String idOrUsername) {
 
         return ApiResponse.<PublicUserProfileResponse>builder()
@@ -133,6 +134,7 @@ public class UserController {
     }
 
     @PatchMapping("/admin/users/{userId}/ban")
+    @RateLimit(capacity = 20, limitType = LimitType.USER_ID)
     public ApiResponse<Void> banUser(@PathVariable @NonNull String userId) {
 
         userService.banUser(userId);
@@ -144,6 +146,7 @@ public class UserController {
     }
 
     @PatchMapping("/admin/users/{userId}/unban")
+    @RateLimit(capacity = 20, limitType = LimitType.USER_ID)
     public ApiResponse<Void> unbanUser(@PathVariable @NonNull String userId) {
 
         userService.unbanUser(userId);

@@ -46,6 +46,13 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     }
 
     @Override
+    protected boolean shouldNotFilter(@NonNull HttpServletRequest request) {
+        // Cho phép /auth/logout đi thẳng vào AuthController để luôn xoá được cookie kể cả khi user vừa bị xoá/ban
+        return "POST".equalsIgnoreCase(request.getMethod())
+                && "/auth/logout".equals(request.getServletPath());
+    }
+
+    @Override
     protected void doFilterInternal(@NonNull HttpServletRequest request, @NonNull HttpServletResponse response,
             @NonNull FilterChain filterChain) throws ServletException, IOException {
 

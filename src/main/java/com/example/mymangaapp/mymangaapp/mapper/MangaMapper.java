@@ -10,6 +10,7 @@ import org.mapstruct.*;
 public interface MangaMapper {
 
     @Mapping(target = "id", ignore = true)
+    @Mapping(target = "isNew", ignore = true)
     @Mapping(target = "transGroups", ignore = true)
     @Mapping(target = "categories", ignore = true)
     @Mapping(target = "chapters", ignore = true)

@@ -18,29 +18,33 @@ import java.time.Instant;
 public class NotificationCleanupScheduler {
 
     static final Duration RETENTION = Duration.ofDays(60);
+    static final Duration LOCK_TTL = Duration.ofMinutes(15);
     static final int BATCH_SIZE = 1000;
     static final int MAX_BATCHES_PER_RUN = 50;
 
     NotificationService notificationService;
+    SchedulerLock schedulerLock;
 
     // Chạy lúc 03:30 sáng mỗi ngày để xóa thông báo cũ quá 60 ngày theo từng lô
     @Scheduled(cron = "0 30 3 * * *")
     public void cleanupExpiredNotifications() {
-        try {
-            Instant cutoff = Instant.now().minus(RETENTION);
-            int totalDeleted = 0;
-            for (int i = 0; i < MAX_BATCHES_PER_RUN; i++) {
-                int deleted = notificationService.deleteBatchOlderThan(cutoff, BATCH_SIZE);
-                totalDeleted += deleted;
-                if (deleted < BATCH_SIZE) {
-                    break;
+        schedulerLock.runWithLock("notification-cleanup", LOCK_TTL, () -> {
+            try {
+                Instant cutoff = Instant.now().minus(RETENTION);
+                int totalDeleted = 0;
+                for (int i = 0; i < MAX_BATCHES_PER_RUN; i++) {
+                    int deleted = notificationService.deleteBatchOlderThan(cutoff, BATCH_SIZE);
+                    totalDeleted += deleted;
+                    if (deleted < BATCH_SIZE) {
+                        break;
+                    }
                 }
+                if (totalDeleted > 0) {
+                    log.info("Đã dọn {} thông báo cũ hơn {} ngày.", totalDeleted, RETENTION.toDays());
+                }
+            } catch (Exception ex) {
+                log.error("Lỗi khi dọn dẹp thông báo cũ", ex);
             }
-            if (totalDeleted > 0) {
-                log.info("Đã dọn {} thông báo cũ hơn {} ngày.", totalDeleted, RETENTION.toDays());
-            }
-        } catch (Exception ex) {
-            log.error("Lỗi khi dọn dẹp thông báo cũ", ex);
-        }
+        });
     }
 }

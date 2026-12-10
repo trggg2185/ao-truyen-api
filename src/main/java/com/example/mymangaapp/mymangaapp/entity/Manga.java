@@ -3,6 +3,7 @@ package com.example.mymangaapp.mymangaapp.entity;
 import java.time.Instant;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 
 import com.example.mymangaapp.mymangaapp.enums.MangaStatus;
 
@@ -10,6 +11,7 @@ import jakarta.persistence.*;
 import lombok.*;
 import lombok.experimental.FieldDefaults;
 import lombok.experimental.SuperBuilder;
+import org.springframework.data.domain.Persistable;
 
 @Getter
 @Setter
@@ -24,11 +26,33 @@ import lombok.experimental.SuperBuilder;
                 @UniqueConstraint(name = "uk_manga_slug", columnNames = "slug") // Đặt tên cho constraint
         }
 )
-public class Manga extends BaseEntity {
+public class Manga extends BaseEntity implements Persistable<String> {
 
     @Id
-    @GeneratedValue(strategy = GenerationType.UUID)
     String id;
+
+    @Transient
+    @Setter(AccessLevel.NONE)
+    @Builder.Default
+    boolean isNew = true;
+
+    @Override
+    public boolean isNew() {
+        return isNew;
+    }
+
+    @PrePersist
+    void ensureId() {
+        if (this.id == null) {
+            this.id = UUID.randomUUID().toString();
+        }
+    }
+
+    @PostLoad
+    @PostPersist
+    void markNotNew() {
+        this.isNew = false;
+    }
 
     @Column(nullable = false, length = 200)
     String name;

@@ -59,7 +59,8 @@ public interface MangaRepository extends JpaRepository<Manga, String> {
                 m.status, m.description, m.createdAt, m.totalViews, m.latestChapterIndex
             )
             FROM Manga m
-            WHERE (:keyword IS NULL OR LOWER(m.name) LIKE LOWER(:keyword) ESCAPE '!'
+            WHERE EXISTS (SELECT 1 FROM Chapter c WHERE c.manga.id = m.id)
+              AND (:keyword IS NULL OR LOWER(m.name) LIKE LOWER(:keyword) ESCAPE '!'
                     OR LOWER(m.authorsName) LIKE LOWER(:keyword) ESCAPE '!')
               AND (:status IS NULL OR m.status = :status)
               AND (:categoryId IS NULL OR EXISTS (SELECT 1 FROM m.categories c WHERE c.id = :categoryId))
@@ -73,6 +74,7 @@ public interface MangaRepository extends JpaRepository<Manga, String> {
             )
             FROM Manga m
             WHERE m.latestChapterAt IS NOT NULL
+              AND EXISTS (SELECT 1 FROM Chapter c WHERE c.manga.id = m.id)
             ORDER BY m.latestChapterAt DESC
     """)
     // Lấy danh sách 20 truyện mới cập nhật các chap mới, sắp xếp giảm dần tg latest chap của mỗi truyện
@@ -153,6 +155,7 @@ public interface MangaRepository extends JpaRepository<Manga, String> {
             FROM Manga m
             JOIN m.transGroups g
             WHERE m.id IN :mangaIds
+              AND g.status = com.example.mymangaapp.mymangaapp.enums.TransGroupStatus.APPROVED
     """)
     List<MangaTransGroupProjection> findTransGroupProjectionsByMangaIds(@Param("mangaIds") Collection<String> mangaIds);
 
@@ -180,9 +183,14 @@ public interface MangaRepository extends JpaRepository<Manga, String> {
             )
             FROM Manga m
             JOIN m.transGroups tg
-            WHERE tg.id = :groupId AND tg.status = com.example.mymangaapp.mymangaapp.enums.TransGroupStatus.APPROVED
+            WHERE tg.id = :groupId
+              AND tg.status = com.example.mymangaapp.mymangaapp.enums.TransGroupStatus.APPROVED
+              AND (:includeEmpty = true OR EXISTS (SELECT 1 FROM Chapter c WHERE c.manga.id = m.id))
     """)
-    Page<MangaSummaryResponse> findSummariesByGroupId(@Param("groupId") String groupId, Pageable pageable);
+    Page<MangaSummaryResponse> findSummariesByGroupId(
+            @Param("groupId") String groupId,
+            @Param("includeEmpty") boolean includeEmpty,
+            Pageable pageable);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT m FROM Manga m WHERE m.id = :mangaId")

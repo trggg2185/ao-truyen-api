@@ -35,8 +35,10 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.lang.NonNull;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.HashSet;
 import java.util.List;
@@ -62,6 +64,7 @@ public class TransGroupService {
     SequenceCounterService sequenceCounterService;
     CustomUserDetailsService authUsers;
     ApplicationEventPublisher eventPublisher;
+    TransactionTemplate transactions;
 
     @Transactional
     public TransGroup createTransGroup(GroupCreationRequest groupCreationRequest) {
@@ -206,6 +209,17 @@ public class TransGroupService {
             throw new AppException(ResponseCode.UNAUTHORIZED);
         }
 
+        // Thứ tự khoá thống nhất toàn hệ thống: trans_group -> user (sorted) -> manga (sorted) để tránh AB-BA deadlock
+        String leaderId = transGroup.getLeader().getId();
+        List<String> memberIds = userRepository.findMemberIds(id);
+        Set<String> userIdsToLock = new HashSet<>(memberIds);
+        userIdsToLock.add(leaderId);
+        List<User> lockedUsers = userRepository.lockAllById(userIdsToLock);
+        User leader = lockedUsers.stream()
+                .filter(u -> u.getId().equals(leaderId))
+                .findFirst()
+                .orElseThrow(() -> new AppException(ResponseCode.USER_NOT_FOUND));
+
         List<String> mangaIds = mangaRepository.findIdsByGroup(id);
         if (!mangaIds.isEmpty()) mangaRepository.lockAllById(mangaIds);
 
@@ -222,9 +236,6 @@ public class TransGroupService {
         }
 
         transGroup.setStatus(TransGroupStatus.DELETED);
-        List<String> memberIds = userRepository.findMemberIds(id);
-        User leader = userRepository.findByIdForUpdate(transGroup.getLeader().getId())
-                .orElseThrow(() -> new AppException(ResponseCode.USER_NOT_FOUND));
         userRepository.removeTranslatorRoleFromMembers(id);
         userRepository.clearTransGroupFromMembers(id);
         groupJoinRequestRepository.deletePendingByGroupId(id);
@@ -246,38 +257,70 @@ public class TransGroupService {
     }
 
     @PreAuthorize("@groupSec.isGroupLeaderOrAdmin(#id)")
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public TransGroupResponse updateGroupById(@NonNull String id, @NonNull TransGroupUpdateRequest request) {
-        TransGroup transGroup = transGroupRepository
-                .findByIdForUpdate(id)
-                .orElseThrow(() -> new AppException(ResponseCode.TRANSGROUP_NOT_FOUND));
-
-        if (!transGroup.getStatus().equals(TransGroupStatus.APPROVED)) {
+        if (!transGroupRepository.existsByIdAndStatus(id, TransGroupStatus.APPROVED)) {
+            if (!transGroupRepository.existsById(id)) {
+                throw new AppException(ResponseCode.TRANSGROUP_NOT_FOUND);
+            }
             throw new AppException(ResponseCode.TRANSGROUP_ALREADY_DELETED);
         }
 
-        if (!SecurityUtils.isAdmin() && !transGroup.getLeader().getId().equals(SecurityUtils.getCurrentUserId())) {
-            throw new AppException(ResponseCode.UNAUTHORIZED);
+        String avatarPrefix = StorageKeysUtils.groupAvatarPrefix(id);
+        String coverPrefix = StorageKeysUtils.groupCoverPrefix(id);
+        String uploadedAvatar = null;
+        String uploadedCover = null;
+        try {
+            if (request.getAvatarFile() != null && !request.getAvatarFile().isEmpty()) {
+                uploadedAvatar = storageService.uploadGroupAvatar(id, request.getAvatarFile());
+            }
+            if (request.getCoverFile() != null && !request.getCoverFile().isEmpty()) {
+                uploadedCover = storageService.uploadGroupCover(id, request.getCoverFile());
+            }
+        } catch (RuntimeException ex) {
+            if (uploadedAvatar != null) storageService.deleteUrlsAsync(List.of(uploadedAvatar), avatarPrefix);
+            throw ex;
         }
 
-        if (request.getName() != null && !request.getName().equals(transGroup.getName())) {
-            transGroup.setSlug(groupSlug(request.getName(), transGroup.getSequenceNumber(), id));
-        }
-        transGroupMapper.updateTransGroupFromRequest(transGroup, request);
+        final String newAvatarUrl = uploadedAvatar;
+        final String newCoverUrl = uploadedCover;
+        try {
+            return transactions.execute(status -> {
+                TransGroup transGroup = transGroupRepository
+                        .findByIdForUpdate(id)
+                        .orElseThrow(() -> new AppException(ResponseCode.TRANSGROUP_NOT_FOUND));
 
-        if (request.getAvatarFile() != null && !request.getAvatarFile().isEmpty()) {
-            storageService.deleteReplacedAfterCommit(transGroup.getAvatar(), StorageKeysUtils.groupAvatarPrefix(id));
-            String groupAvatarUrl = storageService.uploadGroupAvatar(transGroup.getId(), request.getAvatarFile());
-            transGroup.setAvatar(groupAvatarUrl);
-        }
+                if (!transGroup.getStatus().equals(TransGroupStatus.APPROVED)) {
+                    throw new AppException(ResponseCode.TRANSGROUP_ALREADY_DELETED);
+                }
 
-        if (request.getCoverFile() != null && !request.getCoverFile().isEmpty()) {
-            storageService.deleteReplacedAfterCommit(transGroup.getCoverImageUrl(), StorageKeysUtils.groupCoverPrefix(id));
-            String groupCoverUrl = storageService.uploadGroupCover(transGroup.getId(), request.getCoverFile());
-            transGroup.setCoverImageUrl(groupCoverUrl);
-        }
+                if (!SecurityUtils.isAdmin() && !transGroup.getLeader().getId().equals(SecurityUtils.getCurrentUserId())) {
+                    throw new AppException(ResponseCode.UNAUTHORIZED);
+                }
 
-        return transGroupMapper.toTransGroupResponse(transGroupRepository.save(transGroup));
+                if (request.getName() != null && !request.getName().equals(transGroup.getName())) {
+                    transGroup.setSlug(groupSlug(request.getName(), transGroup.getSequenceNumber(), id));
+                }
+                String oldAvatar = transGroup.getAvatar();
+                String oldCover = transGroup.getCoverImageUrl();
+                transGroupMapper.updateTransGroupFromRequest(transGroup, request);
+
+                if (newAvatarUrl != null) {
+                    storageService.deleteReplacedAfterCommit(oldAvatar, avatarPrefix);
+                    transGroup.setAvatar(newAvatarUrl);
+                }
+                if (newCoverUrl != null) {
+                    storageService.deleteReplacedAfterCommit(oldCover, coverPrefix);
+                    transGroup.setCoverImageUrl(newCoverUrl);
+                }
+
+                return transGroupMapper.toTransGroupResponse(transGroupRepository.save(transGroup));
+            });
+        } catch (RuntimeException ex) {
+            if (newAvatarUrl != null) storageService.deleteUrlsAsync(List.of(newAvatarUrl), avatarPrefix);
+            if (newCoverUrl != null) storageService.deleteUrlsAsync(List.of(newCoverUrl), coverPrefix);
+            throw ex;
+        }
     }
 
     private String groupSlug(String name, long sequence, String groupId) {

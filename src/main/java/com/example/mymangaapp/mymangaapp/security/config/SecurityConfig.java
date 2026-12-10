@@ -25,7 +25,7 @@ import lombok.experimental.FieldDefaults;
 @EnableMethodSecurity
 @RequiredArgsConstructor
 @FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
-public class SecutityConfig {
+public class SecurityConfig {
 
     JwtAuthenticationFilter jwtAuthenticationFilter;
 
@@ -68,6 +68,7 @@ public class SecutityConfig {
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(request -> request
                         .requestMatchers("/ws").permitAll() // xác thực JWT ở STOMP CONNECT trong WebSocketAuthChannelInterceptor
+                        .requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/health/**").permitAll()
                         .requestMatchers(HttpMethod.POST, POST_PUBLIC_ENDPOINTS).permitAll()
                         .requestMatchers(HttpMethod.GET, "/users/me", "/users/me/**").authenticated()
                         .requestMatchers(HttpMethod.GET, GET_PUBLIC_ENDPOINTS).permitAll()

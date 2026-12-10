@@ -21,6 +21,13 @@ public class ReadingListController {
 
     ReadingListService readingListService;
 
+    @GetMapping("/mangas/{mangaId}/bookmarks/status")
+    @RateLimit(capacity = 60, limitType = LimitType.USER_ID)
+    public ApiResponse<Boolean> isBookmarked(@PathVariable String mangaId) {
+        return ApiResponse.<Boolean>builder()
+                .result(readingListService.isBookmarked(mangaId)).build();
+    }
+
     @PostMapping("/mangas/{mangaId}/bookmarks")
     @RateLimit(capacity = 60, limitType = LimitType.USER_ID)
     public ApiResponse<Void> addBookmark(@PathVariable String mangaId) {

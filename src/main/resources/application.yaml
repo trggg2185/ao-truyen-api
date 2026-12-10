@@ -2,6 +2,7 @@ server:
     port: 8080
     forward-headers-strategy: ${FORWARD_HEADERS_STRATEGY:none}
     tomcat:
+        max-part-count: 160 # hỗ trợ upload-multi tối đa 150 trang/chương (+ các field phụ)
         remoteip:
             internal-proxies: '${TRUSTED_PROXY_IP_REGEX:(?!)}'
     servlet:
@@ -13,17 +14,36 @@ spring:
     application:
         name: mymangaapp
     datasource:
-        url: ${DB_URL}
+        url: ${DB_URL} # khuyến nghị kèm ?rewriteBatchedStatements=true&connectionTimeZone=UTC
         driver-class-name: "com.mysql.cj.jdbc.Driver"
         username: ${DB_USERNAME:root}
         password: ${DB_PASSWORD}
+        hikari:
+            maximum-pool-size: ${DB_POOL_MAX_SIZE:25}
+            minimum-idle: ${DB_POOL_MIN_IDLE:5}
+            connection-timeout: 15000
+            data-source-properties:
+                rewriteBatchedStatements: true
+                connectionTimeZone: UTC
     flyway:
-        enabled: false
+        enabled: true
+        baseline-on-migrate: false
     jpa:
         hibernate:
-            ddl-auto: update
-        show-sql: true
+            ddl-auto: validate
+        show-sql: false
         open-in-view: false
+        properties:
+            hibernate:
+                jdbc:
+                    batch_size: 50
+                    time_zone: UTC
+                order_inserts: true
+                order_updates: true
+    task:
+        scheduling:
+            pool:
+                size: 3
     servlet:
         multipart:
             max-file-size: 10MB
@@ -36,11 +56,11 @@ spring:
             port: ${REDIS_PORT:6379}
             password: ${REDIS_PASSWORD:}
             database: ${REDIS_DATABASE:0}
-            timeout: 5000ms #thời gian tối đa chờ phản hồi lệnh
-            connect-timeout: 3000ms #thời gian tối đa chờ kết nối
+            timeout: 5000ms # thời gian tối đa chờ phản hồi lệnh
+            connect-timeout: 3000ms # thời gian tối đa chờ kết nối
     jackson:
         mapper:
-            accept-case-insensitive-enums: true #cho phép field của body request nhận vào gtrị enum ko pb hoa thường
+            accept-case-insensitive-enums: true # cho phép field của body request nhận vào gtrị enum ko pb hoa thường
 
 cloud:
     r2:
@@ -68,39 +88,6 @@ app:
         refresh-ttl: ${REFRESH_TTL}
         refresh-grace: ${REFRESH_GRACE}
         cookie:
-            secure: ${COOKIE_SECURE:false}
+            secure: ${COOKIE_SECURE:true}
             same-site: Strict
             path: /mymangaapp/auth
-
-#logging:
-    #level:
-        #root: INFO
-        #com.example.mymangaapp.mymangaapp: INFO
-        #org.springframework: WARN
-        #org.hibernate.SQL: WARN
-
----
-#spring:
-    #config:
-        #activate:
-            #on-profile: prod
-
-#logging:
-    #level:
-        #root: INFO
-        #com.example.mymangaapp.mymangaapp: INFO
-        #org.springframework: WARN
-        #org.hibernate.SQL: WARN
-
----
-#spring:
-    #config:
-        #activate:
-            #on-profile: dev
-
-#logging:
-    #level:
-        #root: INFO
-        #com.example.mymangaapp.mymangaapp: DEBUG
-        #org.springframework: WARN
-        #org.hibernate.SQL: WARN

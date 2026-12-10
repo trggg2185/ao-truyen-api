@@ -11,6 +11,7 @@ import org.mapstruct.Mapping;
 public interface ChapterMapper {
 
     @Mapping(target = "id", ignore = true)
+    @Mapping(target = "isNew", ignore = true)
     @Mapping(target = "manga", ignore = true)
     @Mapping(target = "views", ignore = true)
     @Mapping(target = "pages", ignore = true)

@@ -10,9 +10,11 @@ import com.example.mymangaapp.mymangaapp.exception.ResponseCode;
 import com.example.mymangaapp.mymangaapp.mapper.ChapterMapper;
 import com.example.mymangaapp.mymangaapp.repository.ChapterRepository;
 import com.example.mymangaapp.mymangaapp.repository.MangaRepository;
+import com.example.mymangaapp.mymangaapp.repository.PageRepository;
 import com.example.mymangaapp.mymangaapp.service.storage.StorageCleanup;
 import com.example.mymangaapp.mymangaapp.service.storage.StorageService;
 import com.example.mymangaapp.mymangaapp.utils.StorageKeysUtils;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -20,6 +22,11 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.transaction.support.TransactionCallback;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.List;
 import java.util.Optional;
@@ -34,22 +41,37 @@ class ChapterServiceTest {
 
     @Mock ChapterRepository chapters;
     @Mock MangaRepository mangas;
+    @Mock PageRepository pageRepository;
     @Mock ChapterMapper mapper;
     @Mock PageService pages;
     @Mock StorageService storage;
     @Mock StorageCleanup cleanup;
     @Mock ApplicationEventPublisher eventPublisher;
+    @Mock TransactionTemplate transactions;
 
     private ChapterService service;
+    private Manga manga;
     private Chapter chapter;
 
     @BeforeEach
     void setUp() {
-        service = new ChapterService(chapters, mangas, mapper, pages, storage, cleanup, eventPublisher);
-        Manga manga = Manga.builder().id("manga").build();
+        service = new ChapterService(
+                chapters, mangas, pageRepository, mapper, pages, storage, cleanup, eventPublisher, transactions);
+        manga = Manga.builder().id("manga").build();
         chapter = Chapter.builder().id("chapter").manga(manga).chapterIndex(4).build();
-        when(mangas.findForUpdateById("manga")).thenReturn(Optional.of(manga));
-        when(chapters.findByIdAndMangaId("chapter", "manga")).thenReturn(Optional.of(chapter));
+        lenient().when(chapters.findResponse("chapter", "manga"))
+                .thenReturn(Optional.of(ChapterResponse.builder().id("chapter").chapterIndex(4).build()));
+        lenient().when(transactions.execute(any())).thenAnswer(inv -> {
+            TransactionCallback<?> cb = inv.getArgument(0);
+            return cb.doInTransaction(null);
+        });
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("admin", null, List.of(new SimpleGrantedAuthority("ROLE_ADMIN"))));
+    }
+
+    @AfterEach
+    void tearDown() {
+        SecurityContextHolder.clearContext();
     }
 
     @Test
@@ -58,6 +80,10 @@ class ChapterServiceTest {
         Page first = Page.builder().imageUrl(prefix + "old.webp").pageNumber(1).build();
         Page second = Page.builder().imageUrl(prefix + "keep.webp").pageNumber(2).build();
         chapter.getPages().addAll(List.of(first, second));
+        when(pageRepository.findImageUrlsByChapterId("chapter"))
+                .thenReturn(List.of(first.getImageUrl(), second.getImageUrl()));
+        when(mangas.findForUpdateById("manga")).thenReturn(Optional.of(manga));
+        when(chapters.findByIdAndMangaId("chapter", "manga")).thenReturn(Optional.of(chapter));
         when(storage.promoteTmpFiles(eq(List.of("tmp/new.webp")), anyList()))
                 .thenReturn(List.of(prefix + "new.webp"));
         when(mapper.toChapterResponse(chapter)).thenReturn(ChapterResponse.builder().chapterIndex(4).build());
@@ -88,5 +114,16 @@ class ChapterServiceTest {
                         assertThat(ex.getResponseCode()).isEqualTo(ResponseCode.CHAPTER_INDEX_ALREADY_EXISTED));
         assertThat(chapter.getChapterIndex()).isEqualTo(4);
         verifyNoInteractions(storage);
+    }
+
+    @Test
+    void blocksPublicListingOfDraftMangaWithZeroChapters() {
+        SecurityContextHolder.clearContext();
+        when(mangas.existsById("draft-id")).thenReturn(true);
+        when(chapters.existsByMangaId("draft-id")).thenReturn(false);
+
+        assertThatThrownBy(() -> service.getAllChaptersByMangaId("draft-id", 0, 20, "chapterIndex"))
+                .isInstanceOfSatisfying(AppException.class, ex ->
+                        assertThat(ex.getResponseCode()).isEqualTo(ResponseCode.MANGA_NOT_FOUND));
     }
 }

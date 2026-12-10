@@ -61,9 +61,7 @@ public class TransGroupMemberService {
             throw new AppException(ResponseCode.UNAUTHORIZED);
         }
 
-        // Xoá member khỏi group
-        transGroup.getMembers().remove(member);
-        // set group ở user null
+        // set group ở user null (không cần load collection members nghịch đảo)
         member.setTransGroup(null);
 
         Role translatorRole = roleRepository
@@ -116,13 +114,8 @@ public class TransGroupMemberService {
             throw new AppException(ResponseCode.USER_BANNED);
         }
 
-        // chuyển old leader xuống làm member
+        // chuyển old leader xuống làm member, set leader mới (không cần load collection members)
         oldLeader.setTransGroup(transGroup);
-        // add old leader vào ds thành viên
-        transGroup.getMembers().add(oldLeader);
-        // remove new leader khỏi ds thành viên
-        transGroup.getMembers().remove(newLeader);
-        // set leader mới của group
         transGroup.setLeader(newLeader);
         newLeader.setTransGroup(null);
 

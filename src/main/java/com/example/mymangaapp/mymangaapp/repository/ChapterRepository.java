@@ -8,6 +8,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.lang.NonNull;
@@ -21,6 +22,8 @@ public interface ChapterRepository extends JpaRepository<Chapter, String> {
     Optional<Chapter> findFirstByMangaIdOrderByCreatedAtDescIdDesc(String mangaId);
 
     boolean existsByIdAndMangaId(String id, String mangaId);
+
+    boolean existsByMangaId(String mangaId);
 
     @Query("""
             SELECT new com.example.mymangaapp.mymangaapp.dto.chapter.response.ChapterResponse(
@@ -65,5 +68,9 @@ public interface ChapterRepository extends JpaRepository<Chapter, String> {
 
     // Check cùng 1 bộ truyện không thể có 2 chương trùng chapterIndex
     boolean existsByMangaIdAndChapterIndex(String mangaId, Integer chapterIndex);
+
+    @Modifying
+    @Query("DELETE FROM Chapter c WHERE c.id = :chapterId")
+    void deleteRowById(@Param("chapterId") String chapterId);
 
 }

@@ -404,11 +404,11 @@ interface DeletePermissionResponse { permissionId: string; }
 - `DELETE /admin/categories/{id}` → `ApiResponse<DeleteCategoryResponse>`
 
 ### 7.4 Manga (`/mangas`, `/admin/mangas`, `/transgroups/{groupId}/mangas`)
-- `GET /mangas?page=0&size=24&sortBy=createdAt&keyword=&status=&categoryId=` (public) → `ApiResponse<PaginatedResponse<MangaResponse>>`. Optional filters match manga or author name, manga status, and category ID. Supported sorts are `createdAt`, `latestChapterAt` (also accepts `updatedAt`), and `totalViews`.
+- `GET /mangas?page=0&size=24&sortBy=createdAt&keyword=&status=&categoryId=` (public) → `ApiResponse<PaginatedResponse<MangaResponse>>`. Only returns manga that have at least 1 chapter. Optional filters match manga or author name, manga status, and category ID. Supported sorts are `createdAt`, `latestChapterAt` (also accepts `updatedAt`), and `totalViews`.
 - `GET /mangas/recently-updated` (public, top 20 ordered by `latestChapterAt DESC`) → `ApiResponse<MangaResponse[]>`
 - `GET /mangas/newly` (public, top 10 newly created manga that have at least 1 chapter) → `ApiResponse<MangaResponse[]>`
-- `GET /mangas/{idOrSlug}` (public) → `ApiResponse<MangaResponse>`
-- `GET /transgroups/{groupId}/mangas?page=0&size=15&sortBy=createdAt` (public) → `ApiResponse<PaginatedResponse<MangaSummaryResponse>>`
+- `GET /mangas/{idOrSlug}` (public) → `ApiResponse<MangaResponse>` (manga without chapters returns `404` unless requested by `ADMIN` or an approved group member/leader of that manga)
+- `GET /transgroups/{groupId}/mangas?page=0&size=15&sortBy=createdAt&includeEmpty=false` (public) → `ApiResponse<PaginatedResponse<MangaSummaryResponse>>`. Set `includeEmpty=true` to include 0-chapter manga (honored only for `ADMIN` or members/leaders of that group).
 - `GET /mangas/{mangaId}/management` (leader) → `ApiResponse<MangaManagementResponse>`
 - `POST /mangas` (leader) → `ApiResponse<MangaResponse>`
 - `PATCH /mangas/{mangaId}` (leader) → `ApiResponse<MangaResponse>`
@@ -428,8 +428,9 @@ interface DeletePermissionResponse { permissionId: string; }
 
 All endpoints in this section require an access token.
 
-- `POST /mangas/{mangaId}/bookmarks` adds a bookmark. `DELETE /mangas/{mangaId}/bookmarks` removes it. Both are idempotent and return `ApiResponse<void>`.
-- `GET /users/me/bookmarks?page=0&size=24` → `ApiResponse<PaginatedResponse<MangaSummaryResponse>>`, newest bookmark first.
+- `GET /mangas/{mangaId}/bookmarks/status` → `ApiResponse<boolean>` indicating whether the signed-in user currently bookmarks `mangaId`.
+- `POST /mangas/{mangaId}/bookmarks` adds a bookmark (rejects 0-chapter drafts with 404 for non-team/non-admin users). `DELETE /mangas/{mangaId}/bookmarks` removes it. Both are idempotent and return `ApiResponse<void>`.
+- `GET /users/me/bookmarks?page=0&size=24` → `ApiResponse<PaginatedResponse<MangaSummaryResponse>>`, newest bookmark first (excludes 0-chapter draft mangas).
 - `PUT /mangas/{mangaId}/reading-history` with JSON `{"chapterId":"..."}` saves the current chapter for one manga and returns `ApiResponse<void>`. Call this after a signed-in reader opens a chapter.
 - `GET /users/me/reading-history?page=0&size=24` → `ApiResponse<PaginatedResponse<ReadingHistoryResponse>>`, most recently read first.
 

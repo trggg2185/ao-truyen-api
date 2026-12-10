@@ -7,6 +7,7 @@ import com.example.mymangaapp.mymangaapp.exception.AppException;
 import com.example.mymangaapp.mymangaapp.exception.ResponseCode;
 import com.example.mymangaapp.mymangaapp.repository.MangaRepository;
 import com.example.mymangaapp.mymangaapp.repository.TransGroupRepository;
+import com.example.mymangaapp.mymangaapp.security.utils.SecurityUtils;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
@@ -32,6 +33,14 @@ public class MangaTransGroupService {
     @PreAuthorize("@groupSec.isGroupLeader(#groupId)") // chỉ leader mới có thể rời
     public void leave(@NonNull String mangaId, @NonNull String groupId) {
 
+        TransGroup transGroup = transGroupRepository
+                .findByIdForUpdate(groupId)
+                .orElseThrow(() -> new AppException(ResponseCode.TRANSGROUP_NOT_FOUND));
+        if (transGroup.getStatus() != TransGroupStatus.APPROVED
+                || !transGroup.getLeader().getId().equals(SecurityUtils.getCurrentUserId())) {
+            throw new AppException(ResponseCode.UNAUTHORIZED);
+        }
+
         Manga manga = mangaRepository.findForUpdateById(mangaId)
                 .orElseThrow(() -> new AppException(ResponseCode.MANGA_NOT_FOUND));
 
@@ -42,16 +51,12 @@ public class MangaTransGroupService {
 
         // đếm số lượng nhóm dịch truyện này vẫn còn hoạt động (APPROVED)
         long numberApprovedGroups = manga.getTransGroups().stream()
-                .filter(transGroup -> transGroup.getStatus().equals(TransGroupStatus.APPROVED))
+                .filter(group -> group.getStatus().equals(TransGroupStatus.APPROVED))
                 .count();
         // không cho phép rời khi còn mỗi nhóm đó dịch
         if (numberApprovedGroups <= 1) {
             throw new AppException(ResponseCode.MANGA_MUST_HAVE_GROUP);
         }
-
-        TransGroup transGroup = transGroupRepository
-                .findById(groupId)
-                .orElseThrow(() -> new AppException(ResponseCode.TRANSGROUP_NOT_FOUND));
 
         // xoá nhóm đó khỏi dịch truyện này
         manga.getTransGroups().remove(transGroup);

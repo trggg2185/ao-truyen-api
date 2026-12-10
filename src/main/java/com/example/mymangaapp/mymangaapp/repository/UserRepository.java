@@ -27,6 +27,10 @@ public interface UserRepository extends JpaRepository<User, String> {
     @Query("SELECT u FROM User u WHERE u.id = :id")
     Optional<User> findByIdForUpdate(String id);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT u FROM User u WHERE u.id IN :ids ORDER BY u.id")
+    List<User> lockAllById(@Param("ids") Collection<String> ids);
+
 
     boolean existsByUsername(String username);
     boolean existsByIdAndStatus(String id, UserStatus status);

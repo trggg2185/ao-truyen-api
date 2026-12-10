@@ -144,9 +144,11 @@ public class MangaController {
             @PathVariable @NonNull String groupId,
             @RequestParam(defaultValue = "0") int page, // số trang
             @RequestParam(defaultValue = "15") int size, // số bản ghi mỗi trang
-            @RequestParam(defaultValue = "createdAt") String sortBy // sxep theo field nào
+            @RequestParam(defaultValue = "createdAt") String sortBy, // sxep theo field nào
+            @RequestParam(defaultValue = "false") boolean includeEmpty
     ) {
-        PaginatedResponse<MangaSummaryResponse> responses = mangaService.getMangasByGroupId(groupId, page, size, sortBy);
+        PaginatedResponse<MangaSummaryResponse> responses = mangaService.getMangasByGroupId(
+                groupId, page, size, sortBy, includeEmpty);
 
         return ApiResponse.<PaginatedResponse<MangaSummaryResponse>>builder()
                 .result(responses)

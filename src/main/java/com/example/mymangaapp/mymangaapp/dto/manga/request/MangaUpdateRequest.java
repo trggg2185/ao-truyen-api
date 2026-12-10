@@ -30,6 +30,7 @@ public class MangaUpdateRequest {
 
     // chỉ chứa các mảng nhóm đã thêm, ko ghi đè lên các nhóm cũ
     // xoá nhóm dịch thì trong endpoints khác
+    @Size(max = 20, message = "FIELD_VALUE_INVALID")
     Set<@NotBlank(message = "FIELD_VALUE_INVALID") String> addTransGroups;
 
     // Not blank dùng cho string, còn notempty dùng cho collection, set, list

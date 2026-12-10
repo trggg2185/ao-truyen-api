@@ -59,24 +59,33 @@ public class StorageCleanup {
         });
     }
 
-    // Dọn rác nếu transaction bị rollback
+    public void deleteKeysAsync(List<String> keys) {
+        if (keys == null || keys.isEmpty()) return;
+        List<String> snapshot = List.copyOf(keys);
+        storageExecutor.execute(() -> {
+            try {
+                objectStorage.deleteFiles(snapshot);
+            } catch (Exception e) {
+                log.error("Không dọn được {} file rác trên R2, key đầu tiên {}", snapshot.size(), snapshot.getFirst(), e);
+            }
+        });
+    }
+
+    // Dọn rác nếu transaction bị rollback (chạy nền để không chặn luồng HTTP)
     public void registerDeleteOnRollback(List<String> keys) {
+        if (keys == null || keys.isEmpty()) return;
         // Kiểm tra xem luồng hiện tại có đang nằm trong 1 Transaction thật hay không
         if (!TransactionSynchronizationManager.isActualTransactionActive()) {
             return;
         }
 
+        List<String> snapshot = List.copyOf(keys);
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCompletion(int status) {
                 if (status != STATUS_ROLLED_BACK) return;
-
-                try {
-                    objectStorage.deleteFiles(keys);
-                    log.warn("Transaction không commit, đã dọn {} file trên R2", keys.size());
-                } catch (Exception e) {
-                    log.error("Không dọn được {} file rác trên R2, key đầu tiên {}", keys.size(), keys.getFirst(), e);
-                }
+                deleteKeysAsync(snapshot);
+                log.warn("Transaction không commit, đã xếp lịch dọn {} file trên R2", snapshot.size());
             }
         });
     }

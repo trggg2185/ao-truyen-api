@@ -3,6 +3,8 @@ package com.example.mymangaapp.mymangaapp.controller;
 import com.example.mymangaapp.mymangaapp.annotation.RateLimit;
 import com.example.mymangaapp.mymangaapp.enums.LimitType;
 import com.example.mymangaapp.mymangaapp.dto.common.ApiResponse;
+import com.example.mymangaapp.mymangaapp.exception.AppException;
+import com.example.mymangaapp.mymangaapp.exception.ResponseCode;
 import com.example.mymangaapp.mymangaapp.service.storage.StorageService;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
@@ -39,9 +41,17 @@ public class FileUploadController {
                 .build();
     }
 
+    static int MAX_MULTI_UPLOAD_FILES = 150;
+
     @PostMapping(value = "/files/upload-multi", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @RateLimit(capacity = 3, resetTimeInSeconds = 3600, limitType = LimitType.USER_ID)
+    @RateLimit(capacity = 10, resetTimeInSeconds = 3600, limitType = LimitType.USER_ID)
     public ApiResponse<List<String>> uploadMultiTmpFiles(@RequestPart("files") @NonNull List<MultipartFile> files) {
+        if (files.isEmpty()) {
+            throw new AppException(ResponseCode.FILE_REQUIRED);
+        }
+        if (files.size() > MAX_MULTI_UPLOAD_FILES) {
+            throw new AppException(ResponseCode.PAGE_URLS_SIZE_INVALID);
+        }
 
         List<String> responses = storageService.uploadMultiTmpFiles(files);
 

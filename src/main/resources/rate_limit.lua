@@ -12,8 +12,8 @@
 -- lấy giá trị của key, nếu chưa có thì tự tạo rồi tăng gtrị lên 1
 local current = redis.call('INCR', KEYS[1]);
 
--- nếu là lần call api đầu tiên thì set thời gian sống cho key đó
-if current == 1 then
+-- nếu là lần call api đầu tiên hoặc key lỡ mất TTL (-1) thì đặt lại thời gian sống
+if current == 1 or redis.call('TTL', KEYS[1]) == -1 then
     redis.call('EXPIRE', KEYS[1], ARGV[1]);
 end
 

@@ -58,9 +58,7 @@ public class CommentService {
     ApplicationEventPublisher eventPublisher;
 
     public PaginatedResponse<CommentResponse> getMangaComments(String mangaId, int page, int size, String sortDir) {
-        if (!mangaRepository.existsById(mangaId)) {
-            throw new AppException(ResponseCode.MANGA_NOT_FOUND);
-        }
+        requireAccessibleManga(mangaId);
 
         Pageable pageable = PaginationUtils.createPageable(page, size, resolveDirection(sortDir), null, "createdAt");
         Page<CommentResponse> comments = commentRepository.findMangaRootComments(mangaId, pageable);
@@ -87,7 +85,10 @@ public class CommentService {
     }
 
     public PaginatedResponse<CommentResponse> getReplies(String commentId, int page, int size) {
-        if (!commentRepository.existsById(commentId)) {
+        Comment parent = commentRepository.findWithRelationsById(commentId)
+                .orElseThrow(() -> new AppException(ResponseCode.COMMENT_NOT_FOUND));
+        if (!chapterRepository.existsByMangaId(parent.getManga().getId())
+                && !canViewMangaDraft(parent.getManga().getId())) {
             throw new AppException(ResponseCode.COMMENT_NOT_FOUND);
         }
 
@@ -172,6 +173,9 @@ public class CommentService {
         User author = lockActiveCurrentUser();
         Manga manga = mangaRepository.findById(mangaId)
                 .orElseThrow(() -> new AppException(ResponseCode.MANGA_NOT_FOUND));
+        if (chapterId == null && !chapterRepository.existsByMangaId(mangaId) && !canViewMangaDraft(mangaId)) {
+            throw new AppException(ResponseCode.MANGA_NOT_FOUND);
+        }
         Chapter chapter = chapterId != null
                 ? chapterRepository.findByIdAndMangaId(chapterId, mangaId)
                         .orElseThrow(() -> new AppException(ResponseCode.CHAPTER_NOT_FOUND))
@@ -325,6 +329,24 @@ public class CommentService {
                 author.setTransGroup(memberGroup);
             }
         }
+    }
+
+    private void requireAccessibleManga(String mangaId) {
+        if (!mangaRepository.existsById(mangaId)) {
+            throw new AppException(ResponseCode.MANGA_NOT_FOUND);
+        }
+        if (!chapterRepository.existsByMangaId(mangaId) && !canViewMangaDraft(mangaId)) {
+            throw new AppException(ResponseCode.MANGA_NOT_FOUND);
+        }
+    }
+
+    private boolean canViewMangaDraft(String mangaId) {
+        if (SecurityUtils.isAdmin()) {
+            return true;
+        }
+        return SecurityUtils.findCurrentUserId()
+                .map(userId -> mangaRepository.isMemberOrLeaderOfAnyGroupOfManga(userId, mangaId, TransGroupStatus.APPROVED))
+                .orElse(false);
     }
 
     private User lockActiveCurrentUser() {

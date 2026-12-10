@@ -1,3 +1,5 @@
+# Các giá trị an toàn (flyway.enabled=true, ddl-auto=validate, show-sql=false, cookie.secure=true)
+# đã được đặt làm mặc định trong application.yaml.
 spring:
     flyway:
         enabled: true
@@ -10,4 +12,4 @@ spring:
 app:
     auth:
         cookie:
-            secure: ${COOKIE_SECURE:true}
+            secure: true

@@ -1,0 +1,9 @@
+# Profile phát triển local: chạy với SPRING_PROFILES_ACTIVE=dev
+spring:
+    jpa:
+        show-sql: true
+
+app:
+    auth:
+        cookie:
+            secure: ${COOKIE_SECURE:false}

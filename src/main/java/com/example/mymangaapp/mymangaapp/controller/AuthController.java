@@ -17,7 +17,6 @@ import org.springframework.web.bind.annotation.*;
 import com.example.mymangaapp.mymangaapp.dto.common.ApiResponse;
 import com.example.mymangaapp.mymangaapp.dto.auth.response.AuthResponse;
 import com.example.mymangaapp.mymangaapp.dto.auth.response.IntrospectResponse;
-import com.example.mymangaapp.mymangaapp.enums.LimitType;
 
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
@@ -67,7 +66,7 @@ public class AuthController {
     }
 
     @PostMapping("/logout")
-    @RateLimit(capacity = 10, limitType = LimitType.USER_ID)
+    @RateLimit(capacity = 30)
     public ResponseEntity<ApiResponse<Void>> logout(
             @CookieValue(name = RefreshCookieFactory.NAME, required = false) String refreshToken,
             HttpServletRequest request
@@ -81,7 +80,7 @@ public class AuthController {
     }
 
     @PostMapping("/refresh")
-    @RateLimit(capacity = 10, limitType = LimitType.USER_ID)
+    @RateLimit(capacity = 60)
     public ResponseEntity<ApiResponse<AuthResponse>> refresh(
             @CookieValue(name = RefreshCookieFactory.NAME, required = false) String refreshToken
     ) {

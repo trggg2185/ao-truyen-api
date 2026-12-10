@@ -40,7 +40,7 @@ public class Notification extends BaseEntity {
     User actor;
 
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false, length = 40)
+    @Column(nullable = false, length = 40, columnDefinition = "VARCHAR(40)")
     NotificationType type;
 
     @Column(nullable = false, length = 200)

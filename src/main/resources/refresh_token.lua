@@ -5,12 +5,22 @@ local tokenPrefix = ARGV[2] .. 'token:'
 local familyPrefix = ARGV[2] .. 'family:'
 local userPrefix = ARGV[2] .. 'user:'
 
+local function pruneExpiredFamilies(userKey)
+    if redis.call('SCARD', userKey) <= 5 then return end
+    for _, existingFamily in ipairs(redis.call('SMEMBERS', userKey)) do
+        if redis.call('EXISTS', familyPrefix .. existingFamily) == 0 then
+            redis.call('SREM', userKey, existingFamily)
+        end
+    end
+end
+
 local function store(user, family, hash, ttl)
     local tokenKey = tokenPrefix .. hash
     local userKey = userPrefix .. user
     redis.call('HSET', tokenKey, 'userId', user, 'familyId', family)
     redis.call('PEXPIRE', tokenKey, ttl)
     redis.call('SET', familyPrefix .. family, hash, 'PX', ttl)
+    pruneExpiredFamilies(userKey)
     redis.call('SADD', userKey, family)
     redis.call('PEXPIRE', userKey, ttl)
 end

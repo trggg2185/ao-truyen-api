@@ -21,6 +21,7 @@ import com.example.mymangaapp.mymangaapp.repository.UserIdentityRepository;
 import com.example.mymangaapp.mymangaapp.repository.UserRepository;
 import com.example.mymangaapp.mymangaapp.security.utils.SecurityUtils;
 import com.example.mymangaapp.mymangaapp.security.service.CustomUserDetailsService;
+import com.example.mymangaapp.mymangaapp.security.websocket.WebSocketSessionRegistry;
 import com.example.mymangaapp.mymangaapp.repository.GroupJoinRequestRepository;
 import com.example.mymangaapp.mymangaapp.service.storage.StorageCleanup;
 import com.example.mymangaapp.mymangaapp.service.storage.StorageService;
@@ -35,7 +36,11 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.lang.NonNull;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.util.List;
 
 
 @Service
@@ -59,6 +64,8 @@ public class UserService {
     BookmarkRepository bookmarks;
     ReadingHistoryRepository readingHistory;
     NotificationRepository notifications;
+    WebSocketSessionRegistry wsSessions;
+    TransactionTemplate transactions;
 
     // ---------------------------------- chức năng cho khách ---------------------------------------------------- //
 
@@ -97,23 +104,39 @@ public class UserService {
                 .orElseThrow(() -> new AppException(ResponseCode.USER_NOT_FOUND));
     }
 
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public CurrentUserResponse updateMyInfo(UserUpdateRequest request) {
-
-        User user = userRepository
-                .findByIdForUpdate(SecurityUtils.getCurrentUserId())
-                .orElseThrow(() -> new AppException(ResponseCode.USER_NOT_FOUND));
-
-        userMapper.updateUserFromRequest(user, request);
-
+        String userId = SecurityUtils.getCurrentUserId();
+        String avatarPrefix = StorageKeysUtils.avatarPrefix(userId);
+        String uploadedAvatar = null;
         if (request.getAvatar() != null && !request.getAvatar().isEmpty()) {
-            storageService.deleteReplacedAfterCommit(user.getAvatar(), StorageKeysUtils.avatarPrefix(user.getId()));
-
-            String avatarUrl = storageService.uploadAvatar(user.getId(), request.getAvatar());
-            user.setAvatar(avatarUrl);
+            // Nén WebP và upload R2 NGOÀI transaction DB để không giữ khoá dòng user
+            uploadedAvatar = storageService.uploadAvatar(userId, request.getAvatar());
         }
 
-        return userMapper.toCurrentUserResponse(userRepository.save(user));
+        final String newAvatarUrl = uploadedAvatar;
+        try {
+            return transactions.execute(status -> {
+                User user = userRepository
+                        .findByIdForUpdate(userId)
+                        .orElseThrow(() -> new AppException(ResponseCode.USER_NOT_FOUND));
+
+                String oldAvatar = user.getAvatar();
+                userMapper.updateUserFromRequest(user, request);
+
+                if (newAvatarUrl != null) {
+                    storageService.deleteReplacedAfterCommit(oldAvatar, avatarPrefix);
+                    user.setAvatar(newAvatarUrl);
+                }
+
+                return userMapper.toCurrentUserResponse(userRepository.save(user));
+            });
+        } catch (RuntimeException ex) {
+            if (newAvatarUrl != null) {
+                storageService.deleteUrlsAsync(List.of(newAvatarUrl), avatarPrefix);
+            }
+            throw ex;
+        }
     }
 
     @Transactional
@@ -150,6 +173,7 @@ public class UserService {
         notifications.deleteAllByRecipientId(currentUserId);
         authUsers.evict(currentUserId);
         refreshTokenService.revokeAllForUser(currentUserId);
+        wsSessions.disconnectUser(currentUserId);
         storageCleanup.deletePrefixAfterCommit(StorageKeysUtils.userPrefix(currentUserId));
     }
 
@@ -176,26 +200,48 @@ public class UserService {
         return userMapper.toUserResponse(user);
     }
 
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public UserResponse updateUserById(@NonNull String id, @NonNull UserUpdateRequest request) {
-        User user = userRepository
-                .findByIdForUpdate(id)
-                .orElseThrow(() -> new AppException(ResponseCode.USER_NOT_FOUND));
-
+        if (!userRepository.existsById(id)) {
+            throw new AppException(ResponseCode.USER_NOT_FOUND);
+        }
         if (userRepository.hasRole(id, RoleConstants.ADMIN)) {
             throw new AppException(ResponseCode.CANNOT_MODIFY_ADMIN);
         }
 
-        userMapper.updateUserFromRequest(user, request);
-
+        String avatarPrefix = StorageKeysUtils.avatarPrefix(id);
+        String uploadedAvatar = null;
         if (request.getAvatar() != null && !request.getAvatar().isEmpty()) {
-            storageService.deleteReplacedAfterCommit(user.getAvatar(), StorageKeysUtils.avatarPrefix(user.getId()));
-
-            String avatarUrl = storageService.uploadAvatar(user.getId(), request.getAvatar());
-            user.setAvatar(avatarUrl);
+            uploadedAvatar = storageService.uploadAvatar(id, request.getAvatar());
         }
 
-        return userMapper.toUserResponse(userRepository.save(user));
+        final String newAvatarUrl = uploadedAvatar;
+        try {
+            return transactions.execute(status -> {
+                User user = userRepository
+                        .findByIdForUpdate(id)
+                        .orElseThrow(() -> new AppException(ResponseCode.USER_NOT_FOUND));
+
+                if (userRepository.hasRole(id, RoleConstants.ADMIN)) {
+                    throw new AppException(ResponseCode.CANNOT_MODIFY_ADMIN);
+                }
+
+                String oldAvatar = user.getAvatar();
+                userMapper.updateUserFromRequest(user, request);
+
+                if (newAvatarUrl != null) {
+                    storageService.deleteReplacedAfterCommit(oldAvatar, avatarPrefix);
+                    user.setAvatar(newAvatarUrl);
+                }
+
+                return userMapper.toUserResponse(userRepository.save(user));
+            });
+        } catch (RuntimeException ex) {
+            if (newAvatarUrl != null) {
+                storageService.deleteUrlsAsync(List.of(newAvatarUrl), avatarPrefix);
+            }
+            throw ex;
+        }
     }
 
     @Transactional
@@ -214,6 +260,7 @@ public class UserService {
         user.setStatus(UserStatus.BANNED);
         authUsers.evict(userId);
         refreshTokenService.revokeAllForUser(userId);
+        wsSessions.disconnectUser(userId);
     }
 
     @Transactional

@@ -22,6 +22,7 @@ import com.example.mymangaapp.mymangaapp.exception.AppException;
 import com.example.mymangaapp.mymangaapp.exception.ResponseCode;
 import com.example.mymangaapp.mymangaapp.mapper.MangaMapper;
 import com.example.mymangaapp.mymangaapp.repository.CategoryRepository;
+import com.example.mymangaapp.mymangaapp.repository.ChapterRepository;
 import com.example.mymangaapp.mymangaapp.repository.MangaRepository;
 import com.example.mymangaapp.mymangaapp.repository.TransGroupRepository;
 import com.example.mymangaapp.mymangaapp.repository.projection.MangaCategoryProjection;
@@ -44,7 +45,9 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.lang.NonNull;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.*;
 import java.util.stream.Collectors;
@@ -56,6 +59,7 @@ import java.util.stream.Collectors;
 public class MangaService {
 
     MangaRepository mangaRepository;
+    ChapterRepository chapterRepository;
     TransGroupRepository transGroupRepository;
     CategoryRepository categoryRepository;
 
@@ -65,10 +69,11 @@ public class MangaService {
     SequenceCounterService sequenceCounterService;
     StorageCleanup storageCleanup;
     ApplicationEventPublisher eventPublisher;
+    TransactionTemplate transactions;
 
     // ----------------------------chức năng dành cho leader nhóm ---------------------------------//
 
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public MangaResponse createManga(@NonNull MangaCreationRequest request) {
         String currentUserId = SecurityUtils.getCurrentUserId();
 
@@ -76,101 +81,138 @@ public class MangaService {
                 .findSummaryByLeaderIdAndStatus(currentUserId, TransGroupStatus.APPROVED)
                 .orElseThrow(() -> new AppException(ResponseCode.TRANSGROUP_NOT_FOUND));
 
-        Set<String> groupIds = new HashSet<>();
-        groupIds.add(myGroup.getId());
-
-        if (request.getTransGroups() != null) {
-            groupIds.addAll(request.getTransGroups());
-        }
-
-        List<TransGroup> transGroups = transGroupRepository.lockAllById(groupIds);
-        if (transGroups.size() != groupIds.size()
-                || transGroups.stream().anyMatch(group -> group.getStatus() != TransGroupStatus.APPROVED)) {
-            throw new AppException(ResponseCode.TRANSGROUP_NOT_FOUND);
-        }
-        if (transGroups.stream().noneMatch(group -> group.getId().equals(myGroup.getId())
-                && group.getLeader().getId().equals(currentUserId))) {
-            throw new AppException(ResponseCode.UNAUTHORIZED);
-        }
-
-        List<Category> categories = categoryRepository.findAllById(request.getCategoryIds());
-        if (categories.isEmpty() || categories.size() != request.getCategoryIds().size()) {
-            throw new AppException(ResponseCode.CATEGORY_NOT_FOUND);
-        }
-
-        Manga manga = mangaMapper.toManga(request);
-        manga.setCategories(new HashSet<>(categories));
-        manga.setTransGroups(new HashSet<>(transGroups));
-
-        long sequenceNumber = sequenceCounterService.next(SequenceCounterConstants.MANGA);
-        String slug = SlugUtils.generateSlug(manga.getName(), sequenceNumber, 300);
-
-        manga.setSequenceNumber(sequenceNumber);
-        manga.setSlug(slug);
-        manga = mangaRepository.save(manga);
-
+        String mangaId = UUID.randomUUID().toString();
+        String coverPrefix = StorageKeysUtils.mangaCoverPrefix(mangaId);
+        String promotedCoverUrl = null;
         if (request.getCoverImageUrl() != null && !request.getCoverImageUrl().isEmpty()) {
-            String coverDestKey = StorageKeysUtils.mangaCover(manga.getId());
-            String finalCoverUrl = storageService.promoteTmpFile(request.getCoverImageUrl(), coverDestKey);
-            manga.setCoverImageUrl(finalCoverUrl);
+            // Copy ảnh bìa NGOÀI transaction DB để không giữ khoá SequenceCounter('MANGA')
+            promotedCoverUrl = storageService.promoteTmpFile(
+                    request.getCoverImageUrl(), StorageKeysUtils.mangaCover(mangaId));
         }
 
-        Manga saved = mangaRepository.save(manga);
+        final String finalCoverUrl = promotedCoverUrl;
+        try {
+            return transactions.execute(status -> {
+                Set<String> groupIds = new HashSet<>();
+                groupIds.add(myGroup.getId());
+                if (request.getTransGroups() != null) {
+                    groupIds.addAll(request.getTransGroups());
+                }
 
-        Set<String> collabGroupIds = new HashSet<>(groupIds);
-        collabGroupIds.remove(myGroup.getId());
-        if (!collabGroupIds.isEmpty()) {
-            eventPublisher.publishEvent(NotificationEvent.builder()
-                    .type(NotificationType.MANGA_COLLAB_ADDED)
-                    .actorId(currentUserId)
-                    .title("Được thêm vào dịch chung truyện")
-                    .message("Nhóm của bạn đã được mời dịch chung bộ truyện \"" + saved.getName() + "\".")
-                    .targetUrl("/mangas/" + saved.getSlug())
-                    .teamGroupIds(collabGroupIds)
-                    .build());
+                List<TransGroup> transGroups = transGroupRepository.lockAllById(groupIds);
+                if (transGroups.size() != groupIds.size()
+                        || transGroups.stream().anyMatch(group -> group.getStatus() != TransGroupStatus.APPROVED)) {
+                    throw new AppException(ResponseCode.TRANSGROUP_NOT_FOUND);
+                }
+                if (transGroups.stream().noneMatch(group -> group.getId().equals(myGroup.getId())
+                        && group.getLeader().getId().equals(currentUserId))) {
+                    throw new AppException(ResponseCode.UNAUTHORIZED);
+                }
+
+                List<Category> categories = categoryRepository.findAllById(request.getCategoryIds());
+                if (categories.isEmpty() || categories.size() != request.getCategoryIds().size()) {
+                    throw new AppException(ResponseCode.CATEGORY_NOT_FOUND);
+                }
+
+                Manga manga = mangaMapper.toManga(request);
+                manga.setId(mangaId);
+                manga.setCategories(new HashSet<>(categories));
+                manga.setTransGroups(new HashSet<>(transGroups));
+
+                long sequenceNumber = sequenceCounterService.next(SequenceCounterConstants.MANGA);
+                String slug = SlugUtils.generateSlug(manga.getName(), sequenceNumber, 300);
+
+                manga.setSequenceNumber(sequenceNumber);
+                manga.setSlug(slug);
+                if (finalCoverUrl != null) {
+                    manga.setCoverImageUrl(finalCoverUrl);
+                }
+
+                Manga saved = mangaRepository.save(manga);
+
+                Set<String> collabGroupIds = new HashSet<>(groupIds);
+                collabGroupIds.remove(myGroup.getId());
+                if (!collabGroupIds.isEmpty()) {
+                    eventPublisher.publishEvent(NotificationEvent.builder()
+                            .type(NotificationType.MANGA_COLLAB_ADDED)
+                            .actorId(currentUserId)
+                            .title("Được thêm vào dịch chung truyện")
+                            .message("Nhóm của bạn đã được mời dịch chung bộ truyện \"" + saved.getName() + "\".")
+                            .targetUrl("/mangas/" + saved.getSlug())
+                            .teamGroupIds(collabGroupIds)
+                            .build());
+                }
+
+                return mangaMapper.toMangaResponse(saved);
+            });
+        } catch (RuntimeException ex) {
+            if (finalCoverUrl != null) {
+                storageService.deleteUrlsAsync(List.of(finalCoverUrl), coverPrefix);
+            }
+            throw ex;
         }
-
-        return mangaMapper.toMangaResponse(saved);
     }
 
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     @PreAuthorize("@mangaSec.isLeaderOfManga(#mangaId)")
     public MangaResponse updateMangaById(@NonNull String mangaId, @NonNull MangaUpdateRequest request) {
-        Set<String> requestedGroups = request.getAddTransGroups();
-        List<TransGroup> lockedGroups = requestedGroups == null || requestedGroups.isEmpty()
-                ? List.of() : transGroupRepository.lockAllById(requestedGroups);
-        Manga manga = mangaRepository
-                .findForUpdateById(mangaId)
-                .orElseThrow(() -> new AppException(ResponseCode.MANGA_NOT_FOUND));
-
-        if (request.getName() != null && !request.getName().equals(manga.getName())) {
-            String slug = SlugUtils.generateSlug(request.getName(), manga.getSequenceNumber(), 300);
-            manga.setSlug(slug);
-        }
-        mangaMapper.updateMangaFromRequest(manga, request);
-
-        if (request.getCategoryIds() != null && !request.getCategoryIds().isEmpty()) {
-            List<Category> categories = categoryRepository.findAllById(request.getCategoryIds());
-            if (categories.isEmpty() || categories.size() != request.getCategoryIds().size()) {
-                throw new AppException(ResponseCode.CATEGORY_NOT_FOUND);
-            }
-
-            Set<Category> currentCategories = manga.getCategories();
-            Set<Category> newCategories = new HashSet<>(categories);
-            currentCategories.removeIf(category -> !newCategories.contains(category));
-            currentCategories.addAll(newCategories);
-        }
-
+        String currentUserId = SecurityUtils.getCurrentUserId();
+        String coverPrefix = StorageKeysUtils.mangaCoverPrefix(mangaId);
+        String promotedCoverUrl = null;
         if (request.getCoverImageUrl() != null && !request.getCoverImageUrl().isEmpty()) {
-            storageService.deleteReplacedAfterCommit(manga.getCoverImageUrl(), StorageKeysUtils.mangaCoverPrefix(mangaId));
-            String coverDestKey = StorageKeysUtils.mangaCover(manga.getId());
-            String finalCoverUrl = storageService.promoteTmpFile(request.getCoverImageUrl(), coverDestKey);
-            manga.setCoverImageUrl(finalCoverUrl);
+            promotedCoverUrl = storageService.promoteTmpFile(
+                    request.getCoverImageUrl(), StorageKeysUtils.mangaCover(mangaId));
         }
 
-        addGroups(manga, requestedGroups, lockedGroups);
+        final String finalCoverUrl = promotedCoverUrl;
+        try {
+            return transactions.execute(status -> {
+                Set<String> requestedGroups = request.getAddTransGroups();
+                List<TransGroup> lockedGroups = requestedGroups == null || requestedGroups.isEmpty()
+                        ? List.of() : transGroupRepository.lockAllById(requestedGroups);
+                Manga manga = mangaRepository
+                        .findForUpdateById(mangaId)
+                        .orElseThrow(() -> new AppException(ResponseCode.MANGA_NOT_FOUND));
 
-        return mangaMapper.toMangaResponse(mangaRepository.save(manga));
+                // Kiểm tra lại quyền sau khi đã khoá dòng manga để tránh TOCTOU
+                if (!mangaRepository.isLeaderOfManga(currentUserId, mangaId, TransGroupStatus.APPROVED)) {
+                    throw new AppException(ResponseCode.UNAUTHORIZED);
+                }
+
+                if (request.getName() != null && !request.getName().equals(manga.getName())) {
+                    String slug = SlugUtils.generateSlug(request.getName(), manga.getSequenceNumber(), 300);
+                    manga.setSlug(slug);
+                }
+                String oldCoverUrl = manga.getCoverImageUrl();
+                mangaMapper.updateMangaFromRequest(manga, request);
+
+                if (request.getCategoryIds() != null && !request.getCategoryIds().isEmpty()) {
+                    List<Category> categories = categoryRepository.findAllById(request.getCategoryIds());
+                    if (categories.isEmpty() || categories.size() != request.getCategoryIds().size()) {
+                        throw new AppException(ResponseCode.CATEGORY_NOT_FOUND);
+                    }
+
+                    Set<Category> currentCategories = manga.getCategories();
+                    Set<Category> newCategories = new HashSet<>(categories);
+                    currentCategories.removeIf(category -> !newCategories.contains(category));
+                    currentCategories.addAll(newCategories);
+                }
+
+                if (finalCoverUrl != null) {
+                    storageService.deleteReplacedAfterCommit(oldCoverUrl, coverPrefix);
+                    manga.setCoverImageUrl(finalCoverUrl);
+                }
+
+                addGroups(manga, requestedGroups, lockedGroups);
+
+                return mangaMapper.toMangaResponse(mangaRepository.save(manga));
+            });
+        } catch (RuntimeException ex) {
+            if (finalCoverUrl != null) {
+                storageService.deleteUrlsAsync(List.of(finalCoverUrl), coverPrefix);
+            }
+            throw ex;
+        }
     }
 
     /*
@@ -306,24 +348,25 @@ public class MangaService {
     // Lấy danh sách các bộ truyện mà nhóm đang tham gia dịch bằng DTO-based Projection
     public PaginatedResponse<MangaSummaryResponse> getMangasByGroupId(
             @NonNull String groupId, int page,
-            int size, @NonNull String sortBy
+            int size, @NonNull String sortBy,
+            boolean includeEmpty
     ) {
         if (!transGroupRepository.existsByIdAndStatus(groupId, TransGroupStatus.APPROVED)) {
             throw new AppException(ResponseCode.TRANSGROUP_NOT_FOUND);
         }
 
+        boolean allowEmpty = includeEmpty && canViewGroupDrafts(groupId);
         Pageable pageable = PaginationUtils.createPageable(page, size, sortBy, "createdAt", "updatedAt", "name", "totalViews");
 
         Page<MangaSummaryResponse> dtoPage = mangaRepository
-                .findSummariesByGroupId(groupId, pageable);
+                .findSummariesByGroupId(groupId, allowEmpty, pageable);
 
         return PaginatedResponse.of(dtoPage);
     }
 
     /*
      * Xem chi tiết 1 bộ truyện theo ID hoặc Slug (GET /mangas/{idOrSlug}):
-     * Đã xoá MangaDetailsResponse dư thừa và hợp nhất vào MangaResponse.
-     * Dùng DTO-based Projection kết hợp Interface-based Projection để không tạo Cartesian Product.
+     * Truyện chưa có chương nào chỉ hiển thị cho ADMIN hoặc thành viên/leader nhóm đang dịch truyện đó.
      */
     public MangaResponse getMangaByIdOrSlug(@NonNull String idOrSlug) {
         MangaResponse response = UUIDUtils.isUuid(idOrSlug)
@@ -334,8 +377,31 @@ public class MangaService {
                         .findProjectedBySlug(idOrSlug)
                         .orElseThrow(() -> new AppException(ResponseCode.MANGA_NOT_FOUND));
 
+        if (!chapterRepository.existsByMangaId(response.getId()) && !canViewMangaDraft(response.getId())) {
+            throw new AppException(ResponseCode.MANGA_NOT_FOUND);
+        }
+
         populateRelations(List.of(response));
         return response;
+    }
+
+    private boolean canViewGroupDrafts(String groupId) {
+        if (SecurityUtils.isAdmin()) {
+            return true;
+        }
+        return SecurityUtils.findCurrentUserId()
+                .map(userId -> transGroupRepository.existsByIdAndLeaderIdAndStatus(groupId, userId, TransGroupStatus.APPROVED)
+                        || transGroupRepository.isMemberOfGroup(groupId, userId))
+                .orElse(false);
+    }
+
+    private boolean canViewMangaDraft(String mangaId) {
+        if (SecurityUtils.isAdmin()) {
+            return true;
+        }
+        return SecurityUtils.findCurrentUserId()
+                .map(userId -> mangaRepository.isMemberOrLeaderOfAnyGroupOfManga(userId, mangaId, TransGroupStatus.APPROVED))
+                .orElse(false);
     }
 
     // --------------------------method private --------------------------------------

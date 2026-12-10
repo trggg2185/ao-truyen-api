@@ -1,8 +1,10 @@
 package com.example.mymangaapp.mymangaapp.controller;
 
+import com.example.mymangaapp.mymangaapp.annotation.RateLimit;
 import com.example.mymangaapp.mymangaapp.dto.common.ApiResponse;
 import com.example.mymangaapp.mymangaapp.dto.transgroup.request.TransferLeadershipRequest;
 import com.example.mymangaapp.mymangaapp.dto.transgroup.response.DeleteMemberResponse;
+import com.example.mymangaapp.mymangaapp.enums.LimitType;
 import com.example.mymangaapp.mymangaapp.exception.ResponseCode;
 import com.example.mymangaapp.mymangaapp.service.TransGroupMemberService;
 import jakarta.validation.Valid;
@@ -19,6 +21,7 @@ public class TransGroupMemberController {
     TransGroupMemberService transGroupMemberService;
 
     @DeleteMapping("/transgroups/{groupId}/users/{userId}")
+    @RateLimit(capacity = 20, limitType = LimitType.USER_ID)
     public ApiResponse<DeleteMemberResponse> kickMember(
             @PathVariable String groupId,
             @PathVariable String userId
@@ -33,6 +36,7 @@ public class TransGroupMemberController {
     }
 
     @PatchMapping("/transgroups/{groupId}/leader")
+    @RateLimit(capacity = 10, limitType = LimitType.USER_ID)
     public ApiResponse<Void> transferLeaderShip(
             @PathVariable String groupId,
             @RequestBody @Valid TransferLeadershipRequest request
